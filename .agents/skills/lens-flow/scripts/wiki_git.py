@@ -78,6 +78,7 @@ class Checkout:
         self.main = main.decode("ascii").strip()
         if not REVISION.fullmatch(self.main):
             raise ValueError("The registered checkout has no readable local main.")
+        self._blobs = {}
         self.paths = self._tree(self.main)
         self._trees = {self.main: self.paths}
         branches = self.run(
@@ -113,18 +114,30 @@ class Checkout:
         return self._ancestors[revision]
 
     def _tree(self, revision):
-        tree = self.run("ls-tree", "-rz", "--full-tree", revision)
+        tree = self.run("ls-tree", "-rzl", "--full-tree", revision)
         paths = {}
         for record in tree.split(b"\0"):
             if not record:
                 continue
             metadata, raw_path = record.split(b"\t", maxsplit=1)
-            mode, kind, _ = metadata.split()
+            mode, kind, oid, size = metadata.split()
             if kind == b"blob" and mode in {b"100644", b"100755"}:
                 path = raw_path.decode("utf-8", errors="replace")
                 if path.encode("utf-8") == raw_path and public_path(path):
                     paths[path] = mode
+                    if revision == self.main and int(size) <= 512 * 1024:
+                        self._blobs[path] = oid.decode("ascii")
         return paths
+
+    def blob_text(self, path):
+        """Read small, tracked regular files at the captured main, never the worktree."""
+        oid = self._blobs.get(path)
+        if oid:
+            try:
+                return self.run("cat-file", "blob", oid).decode("utf-8-sig")
+            except (OSError, ValueError, subprocess.TimeoutExpired):
+                pass
+        return None
 
     def has_paths(self, revision, paths):
         if not paths:
