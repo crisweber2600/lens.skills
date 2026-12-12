@@ -8,11 +8,12 @@ from urllib.parse import urlsplit
 
 import yaml
 
+from bundle import PSTACK
 from continuity import identity, key, stamp
 import proof
 from registration import local, private_dir, require, store, unique_fields
 from refresh import exclusive
-from workflow_settings import for_delivery
+from workflow_settings import for_delivery, linear_team
 
 
 class WorkLoader(yaml.SafeLoader):
@@ -145,36 +146,43 @@ def links(folder, packet):
     saved = json.loads(path.read_bytes(), object_pairs_hook=unique_fields) if path.exists() else {}
     require(isinstance(saved, dict) and saved.keys() <= packet["tickets"].keys(),
             "Invalid external ticket references.")
-    for ref in saved.values():
-        validate_reference(packet, ref)
+    saved = {name: canonical_reference(packet, ref) for name, ref in saved.items()}
     require(len(set(saved.values())) == len(saved), "Different tickets need separate references.")
     return saved
 
 
-def validate_reference(packet, ref):
+def canonical_reference(packet, ref):
     tracker = packet["settings"]["tracker"]
     kind = tracker["kind"]
     require(kind != "local", "Configure a shared tracker before recording a link.")
     destination = tracker["destination"]
-    require(text(ref) == ref and len(ref) < 512 and not any(c in ref for c in " \\@?<>`"),
-            "Use a tracker issue ID or a credential-free HTTPS link.")
+    require(text(ref) == ref and len(ref) < 512, "Use a tracker issue ID or a credential-free HTTPS link.")
     if kind in ("github", "gitlab"):
         parsed = urlsplit(destination if "://" in destination else f"https://{kind}.com/{destination}")
         project = parsed.path.strip("/")
         prefix = f"https://{parsed.netloc}/{project}/" + ("issues/" if kind == "github" else "-/issues/")
-        require(any(re.fullmatch(re.escape(value) + "[1-9][0-9]*", ref)
-                    for value in (prefix, project+"#")), "Reference the configured tracker project.")
-    else:
-        url = urlsplit(ref)
-        require(bool(re.fullmatch("[A-Za-z0-9_-]+", ref)) or
-                (url.scheme == "https" and url.hostname and url.path and not url.query and not url.fragment
-                 and ("://" not in destination or ref.startswith(destination.rstrip("/") + "/"))),
-                "Use an issue key or link for the configured tracker.")
+        for start in (prefix, project + "#"):
+            if ref.startswith(start) and re.fullmatch("[1-9][0-9]*", ref[len(start):]):
+                return prefix + ref[len(start):]
+        raise ValueError("Reference the configured tracker project.")
+    if kind == "linear":
+        workspace, team = linear_team(destination)
+        if workspace:
+            prefix = f"https://linear.app/{workspace}/issue/"
+            if ref.startswith(prefix):
+                ref, _, slug = ref[len(prefix):].partition("/")
+                require(re.fullmatch("[A-Za-z0-9_-]*", slug), "Use the Linear issue key or its direct link.")
+        require(re.fullmatch(re.escape(team) + "-[1-9][0-9]*", ref), "Use a key for the configured Linear team.")
+        return ref
+    prefix = destination.rstrip("/") + ("/" if "://" in destination else "#")
+    require(ref.startswith(prefix) and re.fullmatch("[A-Za-z0-9_-]+", ref[len(prefix):]),
+            f"Use an issue key prefixed with {prefix!r} for this queue.")
+    return ref
 
 
 def link(folder, packet, ticket, ref):
     require(ticket in packet["tickets"], "Unknown implementation ticket.")
-    validate_reference(packet, ref)
+    ref = canonical_reference(packet, ref)
     root = folder_for(folder, packet)
     with exclusive(root, "references.lock", wait=True):
         saved = links(folder, packet)
@@ -189,13 +197,46 @@ def link(folder, packet, ticket, ref):
 def instructions(packet):
     root = "delivery/" + packet["revision"]
     lines = [f"Read the [reviewed specification]({root}/spec.md) and the approved workflow settings below.",
-             "Run `flow board` for this journey before choosing work. Give PStack only ready tickets. "
+             "Run `flow board` and `flow dispatch` for this journey before choosing work. Give PStack only ready tickets. "
              "Retain separate observations and recheck the integrated result.", ""]
     for name, task in packet["tickets"].items():
         blockers = ", ".join(task["needs"]) or "none"
         ref = packet.get("references", {}).get(name, "")
         lines.append(f"- [{name} · {task['title']}]({root}/tickets/{name}.md) · prerequisites {blockers} {ref}".rstrip())
     return "\n".join(lines) + "\n\n"
+
+
+def tracker_preview(folder, plan):
+    """Prepare provider-neutral fields. Tracker writes belong to an authorized harness."""
+    packet = plan["delivery"]
+    settings = packet["settings"]
+    scope = [plan["journey"]["product"], folder.parent.parent.name, folder.name]
+    parent = "lens-" + key(scope)[:24]
+    items = []
+    for name, task in packet["tickets"].items():
+        criteria = {case: {k: plan["examples"][case][k] for k in ("given", "when", "then")}
+                    for case in task["cases"]}
+        items.append(dict(id=name, key=f"{parent}-{name}", title=task["title"], outcome=task["outcome"],
+                          stories=task["stories"], needs=task["needs"], acceptance=criteria,
+                          ref=packet["references"].get(name)))
+    return dict(tracker=settings["tracker"], triage=settings["triage"], parent=parent,
+                outcome=plan["outcome"], stories=packet["stories"], tickets=items)
+
+
+def dispatch(plan, rows, selected):
+    """Return one eligible slice with its proof obligations and exact reviewed inputs."""
+    row = next((row for row in rows if row["state"] == "ready" and
+                (selected is None or selected == row["id"])), None)
+    require(row, "No matching ready ticket. Inspect the current board and its prerequisites.")
+    packet = plan["delivery"]
+    task = packet["tickets"][row["id"]]
+    return dict(ticket=row, outcome=task["outcome"], method=PSTACK,
+                spec=f"delivery/{packet['revision']}/spec.md", settings=packet["settings"],
+                product=plan["journey"]["product"], snapshot="snapshots/" + plan["journey"]["snapshot"],
+                constraints=plan["constraints"], excluded=packet.get("excluded", []),
+                decisions=plan["decisions"], architecture=plan["journey"]["architecture"],
+                stories={k: packet["stories"][k] for k in task["stories"]},
+                examples={k: plan["examples"][k] for k in task["cases"]})
 
 
 def observation_set(folder, plan, fingerprint, sources, ticket, dependencies):
@@ -213,6 +254,7 @@ def board(folder, plan, fingerprint, sources, accept=None):
     if accept:
         require(accept.ticket in packet["tickets"], "Unknown implementation ticket.")
     for name, task in packet["tickets"].items():
+        accepted = None
         deps = {d: approved[d] for d in task["needs"] if d in approved}
         selected = accept and accept.ticket == name
         state = "blocked"
@@ -228,17 +270,20 @@ def board(folder, plan, fingerprint, sources, accept=None):
                 path = local(folder_for(folder, packet) / f"accepted-{key(identity_data)}.json")
                 if selected:
                     require(accept.by.casefold() not in people, "Choose a reviewer independent of observation.")
-                    if not path.exists():
-                        store(path, dict(inputs=identity_data, by=accept.by, result=accept.result, at=stamp()))
+                    with exclusive(path.parent, "accept.lock", wait=True):
+                        if not path.exists():
+                            store(path, dict(inputs=identity_data, by=accept.by, result=accept.result, at=stamp()))
                 if path.exists():
                     approval = json.loads(path.read_bytes(), object_pairs_hook=unique_fields)
                     require(approval["inputs"] == identity_data and text(approval["by"]).casefold() not in people
                             and text(approval["result"]), "Invalid independent ticket review.")
                     approved[name] = key(approval)
+                    accepted = dict(digest=approved[name], observations=seen)
                     state = "accepted"
         elif selected:
             raise ValueError("Clear this ticket's prerequisites first.")
-        rows.append(dict(id=name, state=state, prerequisites=deps, needs=task["needs"], cases=task["cases"],
+        rows.append(dict(id=name, state=state, acceptance=accepted, prerequisites=deps,
+                         needs=task["needs"], cases=task["cases"],
                          title=task["title"], ref=packet["references"].get(name),
                          path=f"delivery/{packet['revision']}/tickets/{name}.md"))
     return rows
@@ -253,12 +298,14 @@ def dependencies(rows, case):
 
 
 def register(actions, text):
-    for name in ("tickets", "board", "accept-ticket", "link-ticket"):
+    for name in ("tickets", "board", "dispatch", "tracker", "accept-ticket", "link-ticket"):
         cmd = actions.add_parser(name)
         cmd.add_argument("name")
         cmd.add_argument("--journey", required=True, type=text)
         if name in ("accept-ticket", "link-ticket"):
             cmd.add_argument("ticket", type=text)
+        if name == "dispatch":
+            cmd.add_argument("ticket", type=text, nargs="?")
         if name == "accept-ticket":
             cmd.add_argument("--by", type=text, required=True)
             cmd.add_argument("--result", type=text, required=True)

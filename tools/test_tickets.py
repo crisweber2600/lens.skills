@@ -160,6 +160,11 @@ class TicketDeliveryTest(unittest.TestCase):
             self.assertNotIn(private, brief)
 
         self.assertEqual(self.states(), {"save": "ready", "reject": "blocked"})
+        self.scoped("dispatch", "reject", fails=True)
+        first = json.loads(self.scoped("dispatch"))
+        self.assertEqual(first["ticket"]["id"], "save")
+        self.assertEqual(first["examples"], {"success": CASES["success"]})
+        self.assertTrue((self.journey / first["snapshot"] / "logic.mmd").exists())
         self.scoped("link-ticket", "save", "--ref", "example/lens#123", fails=True)
         evidence = self.journey / "evidence"
         evidence.mkdir()
@@ -175,17 +180,48 @@ class TicketDeliveryTest(unittest.TestCase):
             "outcome": CASES["success"]["then"], "downstream": observed,
             "capture": {"path": "evidence/success.txt", "sha256": hashlib.sha256(capture.read_bytes()).hexdigest()},
         }), encoding="utf-8")
-        self.scoped("attest", "success", "evidence/success.json")
+        success = self.scoped("attest", "success", "evidence/success.json").split()[-1]
         self.accept_save("Trial observer", fails=True)
         self.accept_save("Ticket reviewer")
         self.assertEqual(self.states()["reject"], "ready")
-        self.check("boundary")
+        self.assertEqual(json.loads(self.scoped("dispatch"))["ticket"]["id"], "reject")
+        capture2, second_run = self.check("boundary")
+        downstream = "Readback: current draft preserved and registry absent."
+        self.assertIn(downstream, capture2.read_text(encoding="utf-8"))
+
+        def descriptor(path):
+            return dict(path=path, sha256=hashlib.sha256((self.journey / path).read_bytes()).hexdigest())
+
+        (evidence / "boundary.json").write_text(json.dumps(dict(
+            run=second_run, observer="Trial observer", entry="Setup Lens approve outdated",
+            outcome=STALE, downstream=downstream, capture=descriptor("evidence/boundary.txt"))), encoding="utf-8")
+        rejected = self.scoped("attest", "boundary", "evidence/boundary.json").split()[-1]
+        review = dict(reviewer="Integrated reviewer", accepted=True,
+                      checks={"success": dict(observation=success, finding=observed),
+                              "boundary": dict(observation=rejected, finding=downstream)},
+                      disposition="Both cases passed against the same implementation.",
+                      alignment="The two approved steps and stale protection match.",
+                      prototype=descriptor("prototype.md"),
+                      recording=dict(descriptor("evidence/journey.txt"), kind="transcript", run=run,
+                                     review="The approved empty registry reopens."))
+        (evidence / "review.json").write_text(json.dumps(review), encoding="utf-8")
+        self.scoped("dispatch", fails=True)
+        self.scoped("finish", "evidence/review.json", fails=True)
+        self.scoped("accept-ticket", "reject", "--by", "Ticket reviewer", "--result", downstream)
+        self.scoped("finish", "evidence/review.json")
+        self.assertIn("Verified journey", self.scoped("report"))
+        self.assertEqual(self.states(), {"save": "verified", "reject": "verified"})
+        final, = (self.journey / "verification").glob("verified-*.json")
+        accepted = json.loads(final.read_bytes())["tickets"]
+        self.assertEqual(accepted["reject"]["observations"], {"boundary": rejected})
+        self.assertEqual(accepted["save"]["observations"], {"success": success})
 
         original = capture.read_bytes()
         capture.write_bytes(original + b"Changed after ticket review.\n")
         self.assertEqual(self.states()["reject"], "blocked")
+        self.scoped("report", fails=True)
         capture.write_bytes(original)
-        self.assertEqual(self.states()["reject"], "ready")
+        self.assertEqual(self.states()["reject"], "verified")
         _, new_run = self.check("success")
         self.assertNotEqual(new_run, run)
         self.assertEqual(self.states()["reject"], "blocked")
@@ -218,11 +254,48 @@ class TicketDeliveryTest(unittest.TestCase):
         self.assertIn("gpt-6.2-sol", original_brief)
         self.assertIn(f"tickets/{ticket.name}", original_brief)
         reference = "https://github.com/example/lens/issues/123"
+        preview = json.loads(self.scoped("tracker"))
+        self.assertEqual(preview["tracker"], settings["defaults"]["tracker"])
+        for private in ("gpt-6.2-sol", "unshared-brainstorm-marker", "unrelated-decision-marker", ".lens/"):
+            self.assertNotIn(private, json.dumps(preview))
+        self.assertIsNone(preview["tickets"][0]["ref"])
+        self.scoped("link-ticket", ticket.stem, "--ref", "another/project#123", fails=True)
+        self.scoped("link-ticket", ticket.stem, "--ref", "example/lens#123")
         self.scoped("link-ticket", ticket.stem, "--ref", reference)
+        updated = json.loads(self.scoped("tracker"))
+        self.assertEqual(updated["tickets"][0]["key"], preview["tickets"][0]["key"])
+        self.assertEqual(updated["tickets"][0]["ref"], reference)
+        dispatched = json.loads(self.scoped("dispatch"))
+        self.assertEqual(dispatched["settings"]["pstack"], settings["defaults"]["pstack"])
+        self.assertEqual(dispatched["ticket"]["ref"], reference)
         row, = json.loads(self.scoped("board"))["tickets"]
         self.assertEqual(row["ref"], reference)
         self.scoped("handoff")
         self.assertIn(reference, (self.journey / "brief.md").read_text(encoding="utf-8"))
+        settings["defaults"]["tracker"]["destination"] = "another/project"
+        (self.home / "lens-workflow.json").write_text(json.dumps(settings), encoding="utf-8")
+        self.scoped("dispatch", fails=True)
+        self.scoped("tracker", fails=True)
+
+    def test_issue_references_stay_within_one_queue_and_cannot_alias_a_sibling(self):
+        self.prepare()
+        self.write_work(self.definitions())
+        for kind, destination, valid, duplicate, wrong in (
+            ("github", "example/lens", "example/lens#12", "https://github.com/example/lens/issues/12",
+             "example/other#11"),
+            ("linear", "ENG", "ENG-1", "ENG-1", "https://unrelated.example/OTHER-1"),
+            ("linear", "org/ENG", "https://linear.app/org/issue/ENG-3/title", "ENG-3", "OTHER-1"),
+            ("custom", "Queue", "Queue#ITEM-1", "Queue#ITEM-1", "https://unrelated.example/ITEM-2"),
+        ):
+            with self.subTest(kind=kind, destination=destination):
+                route = {"kind": kind, "destination": destination}
+                (self.home / "lens-workflow.json").write_text(
+                    json.dumps({"version": 1, "defaults": {"tracker": route}}), encoding="utf-8")
+                self.handoff()
+                self.scoped("link-ticket", "save", "--ref", valid)
+                self.scoped("link-ticket", "reject", "--ref", duplicate, fails=True)
+                self.scoped("link-ticket", "reject", "--ref", wrong, fails=True)
+                self.assertIsNone(json.loads(self.scoped("board"))["tickets"][1]["ref"])
 
 
 if __name__ == "__main__":

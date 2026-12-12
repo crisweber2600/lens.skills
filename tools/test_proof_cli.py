@@ -223,6 +223,9 @@ class ProofCLITest(unittest.TestCase):
         self.assertIn("verified-", self.scoped("report", status=1).stderr)
         self.assertFalse(wiki.exists())
         self.scoped("finish", review_manifest)
+        board = json.loads(self.scoped("board").stdout)
+        self.assertTrue(board["verified"])
+        self.assertEqual([t["state"] for t in board["tickets"]], ["verified"])
         self.assertEqual(wiki.read_bytes(), original_wiki)
 
         report = self.scoped("report").stdout
@@ -236,6 +239,7 @@ class ProofCLITest(unittest.TestCase):
         original_capture = capture.read_bytes()
         capture.write_bytes(original_capture + b"Revised after verification.\n")
         self.assertIn("Evidence bytes changed", self.scoped("report", status=1).stderr)
+        self.assertFalse(json.loads(self.scoped("board").stdout)["verified"])
         capture.write_bytes(original_capture)
 
         with (self.journey / "prototype.md").open("a", encoding="utf-8") as prototype:

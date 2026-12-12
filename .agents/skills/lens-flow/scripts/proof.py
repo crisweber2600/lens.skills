@@ -382,7 +382,7 @@ def observed_case(folder, plan, case, fingerprint, source_hashes, dependencies=N
     return receipt, data, sha256
 
 
-def run(args, folder, plan, fingerprint, source_hashes, *, quiet=False):
+def run(args, folder, plan, fingerprint, source_hashes, *, accepted=None, prerequisites=None, quiet=False):
     folder = folder.absolute()
     identity = scope(folder, plan, fingerprint)
     checked_path(Path.cwd().resolve(), folder)
@@ -392,6 +392,8 @@ def run(args, folder, plan, fingerprint, source_hashes, *, quiet=False):
         require(case in examples, "Unknown example for this journey.")
         data, _ = read_json(file_at(folder, args.manifest, "evidence"))
         receipt, digest = current_receipt(folder, case, fingerprint, source_hashes)
+        if prerequisites is not None:
+            require(receipt.get("prerequisites", {}) == prerequisites, "Ticket prerequisites changed. Repeat the check.")
         validate_observation(folder, data, receipt)
         name = observation_name(case, receipt)
         payload = encoded(dict(scope=identity, case=case, receipt=digest, check=receipt, data=data))
@@ -407,11 +409,16 @@ def run(args, folder, plan, fingerprint, source_hashes, *, quiet=False):
         observed[case] = dict(data=data, sha256=sha256, file=observation_name(case, receipt))
 
     bindings = {case: row["sha256"] for case, row in observed.items()}
-    key = checksum(encoded(dict(scope=identity, observations=bindings)))
+    binding = dict(scope=identity, observations=bindings)
+    if accepted:
+        reviewed = {k: v for ticket in accepted.values() for k, v in ticket["observations"].items()}
+        require(reviewed == bindings, "Ticket evidence changed during review. Recheck the current board.")
+        binding["tickets"] = accepted
+    key = checksum(encoded(binding))
     basename = f"verified-{key}"
     if args.action == "report":
         final, _ = read_json(file_at(folder, f"verification/{basename}.json"))
-        require(final.get("scope") == identity and final.get("observations") == bindings,
+        require(all(final.get(k) == v for k, v in binding.items()),
                 "Saved review does not match the current scope and observations.")
         review = mapping(final.get("review"), "saved review")
     else:
@@ -421,7 +428,7 @@ def run(args, folder, plan, fingerprint, source_hashes, *, quiet=False):
         current, _ = current_receipt(folder, case, fingerprint, source_hashes)
         require(current == receipt, f"{case} changed during proof review. Inspect the latest check.")
     markdown = render(identity, plan, observed, review)
-    final_bytes = encoded(dict(scope=identity, observations=bindings, review=review))
+    final_bytes = encoded(dict(**binding, review=review))
     report_name = f"verified-{checksum(final_bytes)}.md"
     if args.action == "report":
         try:

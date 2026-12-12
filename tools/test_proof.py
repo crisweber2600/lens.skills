@@ -7,6 +7,7 @@ import io
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -231,7 +232,7 @@ class ProofTest(unittest.TestCase):
 
     def test_rejects_topic_copy_even_with_identical_bytes(self):
         self.command("finish", self.manifest("evidence/review.json", self.prepare()))
-        self.folder.parent.parent.rename(Path(".lens/other"))
+        shutil.copytree(self.folder.parent.parent, Path(".lens/other"))
         self.folder = Path(".lens/other/journeys/setup")
         with self.assertRaisesRegex(ValueError, "different scope"):
             self.command("report")

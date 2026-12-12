@@ -350,6 +350,10 @@ def run(args):
     require(current, "Missing or stale brief. Review the plan and run handoff.")
     fingerprint = digest(brief)
     prerequisites = None
+    accepted = None
+    if scoped and args.action == "tracker":
+        print(json.dumps(tickets.tracker_preview(folder, plan), ensure_ascii=False))
+        return
     if scoped and args.action == "link-ticket":
         packet = plan["delivery"]
         tickets.link(folder, packet, args.ticket, args.ref)
@@ -361,6 +365,11 @@ def run(args):
     if scoped and args.action not in ("status", "review"):
         rows = tickets.board(folder, plan, fingerprint, sources, args if args.action == "accept-ticket" else None)
         cleared = len(rows) == 1 or all(row["state"] == "accepted" for row in rows)
+        if args.action == "dispatch":
+            print(json.dumps(tickets.dispatch(plan, rows, args.ticket), ensure_ascii=False))
+            return
+        if len(rows) > 1 and cleared:
+            accepted = {row["id"]: row["acceptance"] for row in rows}
         if args.action in ("finish", "report"):
             require(cleared, "Obtain independent acceptance of every ticket before integrated verification.")
         if args.action in ("check", "attest"):
@@ -369,7 +378,8 @@ def run(args):
             verified = False
             if cleared:
                 try:
-                    proof.run(argparse.Namespace(action="report"), folder, plan, fingerprint, sources, quiet=True)
+                    proof.run(argparse.Namespace(action="report"), folder, plan, fingerprint, sources,
+                              accepted=accepted, quiet=True)
                     verified = True
                 except (OSError, ValueError, KeyError, TypeError):
                     pass
@@ -380,7 +390,7 @@ def run(args):
                              ensure_ascii=False))
             return
     if getattr(args, "proof_action", False):
-        if proof.run(args, folder, plan, fingerprint, sources):
+        if proof.run(args, folder, plan, fingerprint, sources, accepted=accepted, prerequisites=prerequisites):
             refresh.session_refresh(Path.cwd().resolve(), session(args.name))
             continuity.progress(folder, "independent review", "Revalidate the saved proof with report.")
         return
