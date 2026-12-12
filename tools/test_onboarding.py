@@ -180,6 +180,74 @@ class OnboardingTest(unittest.TestCase):
         self.assertFalse(Path(staging).parent.exists())
         self.assertEqual(len(self.calls()), 1)
 
+    def test_changed_staged_refs_and_files_block_recovery(self):
+        draft = self.draft()
+        self.command("approve", draft["revision"], mode="before-install", code=82)
+        (_, staging), = self.calls()
+        checkout = Path(staging)
+        head = checkout / ".git" / self.git(checkout, "symbolic-ref", "HEAD").strip()
+        head.unlink(missing_ok=True)
+        (checkout / ".git/packed-refs").unlink(missing_ok=True)
+        (checkout / "hello.txt").write_text("An unapproved change.", encoding="utf-8")
+        self.assertIn("staged checkout changed", self.command("resume", code=1))
+        self.assertFalse(self.map.exists())
+        self.assertFalse(self.destination.exists())
+        self.assertEqual((checkout / "hello.txt").read_text(encoding="utf-8"), "An unapproved change.")
+        self.assertEqual(len(self.calls()), 1)
+
+    def test_changed_installed_files_block_recovery(self):
+        draft = self.draft()
+        self.command("approve", draft["revision"], mode="interrupt", code=81)
+        (self.destination / "hello.txt").write_text("An unapproved change.", encoding="utf-8")
+        self.assertIn("cloned checkout changed", self.command("resume", code=1))
+        self.assertFalse(self.map.exists())
+        self.assertEqual((self.destination / "hello.txt").read_text(encoding="utf-8"), "An unapproved change.")
+        self.assertEqual(len(self.calls()), 1)
+
+    def test_empty_clone_is_valid(self):
+        empty = self.root / "empty"
+        self.git(self.root, "init", "-q", str(empty))
+        self.fixture = empty
+        self.command("approve", self.draft()["revision"])
+        self.assertEqual(self.command("verify")["status"], "saved")
+        self.assertEqual(list(self.destination.iterdir()), [self.destination / ".git"])
+
+    def test_ssh_reuse_preserves_login_and_absolute_path(self):
+        existing = self.root / "existing"
+        self.git(self.root, "init", "-q", str(existing))
+        self.git(existing, "remote", "add", "origin", "alice@example.invalid:repo.git")
+        for remote in ("ssh://bob@example.invalid/repo.git", "bob@example.invalid:repo.git",
+                       "ssh://alice@example.invalid/repo.git", "https://example.invalid/repo.git"):
+            with self.subTest(remote=remote):
+                draft = self.draft(remote, paths=[str(existing)])
+                self.assertIn(f"Clone {remote} to {self.destination}", draft["message"])
+                self.assertNotIn(f"Reuse {existing} for {remote}", draft["message"])
+        self.git(existing, "remote", "set-url", "origin", "alice@example.invalid:/repo.git")
+        absolute = "ssh://alice@example.invalid/repo.git"
+        self.assertEqual(self.draft(absolute, paths=[str(existing)])["selection"], {str(existing): ["existing"]})
+        self.assertEqual(self.calls(), [])
+
+    def test_https_ipv6_address_does_not_collide_with_port(self):
+        existing = self.root / "existing"
+        self.git(self.root, "init", "-q", str(existing))
+        self.git(existing, "remote", "add", "origin", "https://[2001:db8::1]:443/repo.git")
+        remote = "https://[2001:db8::1:443]/repo.git"
+        draft = self.draft(remote, paths=[str(existing)])
+        self.assertIn(f"Clone {remote} to {self.destination}", draft["message"])
+        self.assertEqual(self.calls(), [])
+
+    def test_clone_does_not_dirty_an_excluded_source_checkout(self):
+        sandbox = self.root / "sandbox"
+        self.git(self.root, "init", "-q", str(sandbox))
+        parent = sandbox / "subdir"
+        parent.mkdir()
+        error = self.command("sources", "-", data={"folders": [str(self.root)], "remotes": [
+            {"url": self.clone_url, "destination": str(parent / "next")},
+        ]}, code=1)
+        self.assertIn("outside existing source checkouts", error)
+        self.assertEqual(self.calls(), [])
+        self.assertFalse((parent / "next").exists())
+
     def test_changed_destination_is_preserved_before_or_during_clone(self):
         draft = self.draft()
         self.destination.mkdir()

@@ -2,8 +2,11 @@
 
 import ctypes
 import errno
+import hashlib
+import json
 import os
 import re
+import stat
 import subprocess
 import sys
 from pathlib import Path, PureWindowsPath
@@ -119,7 +122,8 @@ def collect_sources(raw, home, bindings):
                 raise ValueError("An approved destination must be vacant or already match its Git URL.")
             add(_folder(path), candidate, [candidate["name"]])
     for url, origin, path in specs:
-        binding = bindings.get(origin, {})
+        legacy = _remote_evidence(url, legacy=True)[0]
+        binding = bindings.get(origin) or bindings.get(legacy, {})
         if binding.get("path"):
             try:
                 existing = _folder(source_path(binding["path"], home))
@@ -141,6 +145,7 @@ def collect_sources(raw, home, bindings):
             continue
         if path in home.parents or path == path.parent or path.name.startswith("."):
             raise ValueError("Choose a new checkout directory with an existing parent.")
+        check_clone_location(path, home)
         fingerprint = list(_fingerprint(path.parent.stat()))
         add(path, {"repository": origin, "remote": origin, "name": path.name}, [path.name])
         clones[key] = {"url": url, "parent": fingerprint}
@@ -160,27 +165,86 @@ def checkout_evidence(draft, key):
     return inspect_checkout(Path(draft["folder"]), key)
 
 
-def check_destination(path, fingerprint):
+def check_clone_location(path, home):
+    if any(parent != home and os.path.lexists(parent / ".git") for parent in path.parents):
+        raise ValueError("Choose a clone destination outside existing source checkouts.")
+
+
+def check_destination(path, fingerprint, home):
     parent = _folder(path.parent)
     if list(_fingerprint(parent.stat())) != fingerprint or os.path.lexists(path):
         raise ValueError("The clone destination changed. Review the current location.")
+    check_clone_location(path, home)
 
 
-def clone(url, destination):
+def _git_environment():
     # Keep Git URL rewriting, templates, hooks and transport helpers out of the
     # approved operation. SSH may still use the user's normal agent and SSH config.
     env = {key: value for key, value in os.environ.items() if not key.upper().startswith("GIT_")}
-    env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1",
+    env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", GIT_OPTIONAL_LOCKS="0",
                GIT_ALLOW_PROTOCOL="https:ssh", GIT_TERMINAL_PROMPT="0")
+    return env
+
+
+def clone(url, destination):
     try:
         result = subprocess.run(
             ["git", "-c", "http.followRedirects=false", "clone", "--quiet", "--template=", "--",
-             url, str(destination)], cwd=destination.parent, env=env, capture_output=True, timeout=180,
+             url, str(destination)], cwd=destination.parent, env=_git_environment(),
+            capture_output=True, timeout=180,
         )
     except (OSError, subprocess.TimeoutExpired):
         raise ValueError("Git could not complete the approved clone. Check access and resume setup.") from None
     if result.returncode:
         raise ValueError("The approved Git clone failed. Check access and resume setup.")
+
+
+def _tree_entries(path, root, skip=()):
+    """Fingerprint checkout data without following symlinks or Windows junctions."""
+    info = path.lstat()
+    relative = path.relative_to(root).as_posix()
+    if stat.S_ISLNK(info.st_mode):
+        yield [relative, "link", os.readlink(path)]
+    elif getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+        raise ValueError("The cloned checkout contains an unsupported linked entry.")
+    elif stat.S_ISDIR(info.st_mode):
+        yield [relative, "directory"]
+        for child in sorted(path.iterdir()):
+            if child.name not in skip:
+                yield from _tree_entries(child, root)
+    elif stat.S_ISREG(info.st_mode):
+        with path.open("rb") as stream:
+            yield [relative, "file", stat.S_IMODE(info.st_mode), hashlib.file_digest(stream, "sha256").hexdigest()]
+    else:
+        raise ValueError("The cloned checkout contains an unsupported file type.")
+
+
+def clone_content(path):
+    """Hash the actual checkout files and Git metadata needed to read its refs."""
+    digest = hashlib.sha256()
+    names = ("HEAD", "refs", "packed-refs", "config", "index", "shallow", "info", "objects/info")
+    metadata = (path / ".git" / name for name in names)
+    for entry in _tree_entries(path, path, skip=(".git",)):
+        digest.update(json.dumps(entry).encode("utf-8") + b"\n")
+    for item in metadata:
+        if os.path.lexists(item):
+            for entry in _tree_entries(item, path):
+                digest.update(json.dumps(entry).encode("utf-8") + b"\n")
+    return digest.hexdigest()
+
+
+def clean_clone(path):
+    env = dict(_git_environment(), GIT_ALLOW_PROTOCOL="", GIT_NO_LAZY_FETCH="1")
+    try:
+        status = subprocess.run(
+            ["git", "-c", "core.fsmonitor=false", "status", "--porcelain=v1", "-z",
+             "--untracked-files=all", "--ignored=matching"],
+            cwd=path, env=env, capture_output=True, timeout=60,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        raise ValueError("Could not verify the newly cloned checkout.") from None
+    if status.returncode or status.stdout:
+        raise ValueError("The newly cloned checkout is incomplete or has uncommitted changes.")
 
 
 def install_clone(source, destination):

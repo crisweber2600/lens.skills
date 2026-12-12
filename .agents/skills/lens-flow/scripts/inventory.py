@@ -110,8 +110,11 @@ def _origin(config: str) -> str:
     return ""
 
 
-def _remote_evidence(remote: str) -> tuple[str, str]:
-    """Return a shareable origin hash and any private local-origin evidence."""
+SCP_REMOTE = re.compile(r"(?:(?P<user>[^/\\@:\s]+)@)?(?P<host>\[[^\]]+\]|[^/\\:\s]+):(?P<path>[^:].*)")
+
+
+def _remote_evidence(remote: str, legacy: bool = False) -> tuple[str, str]:
+    """Hash an origin without exposing local paths or HTTP authentication."""
     if not remote:
         return "", ""
     if "://" in remote:
@@ -120,18 +123,35 @@ def _remote_evidence(remote: str) -> tuple[str, str]:
             return "", remote
         host = url.hostname
         port = url.port
+        if not legacy:
+            if url.scheme == "ssh":
+                return _ssh_origin(url.username, host, port, url.path, url.query, url.fragment), ""
+            if ":" in host:
+                host = f"[{host}]"
+            if url.query or url.fragment:
+                return "", remote
         authority = host if port is None else f"{host}:{port}"
         canonical = f"{url.scheme}://{authority}{url.path}"
     else:
-        scp = re.fullmatch(r"(?:[^/\\@:\s]+@)?(\[[^\]]+\]|[^/\\:\s]+):([^:].*)", remote)
+        scp = SCP_REMOTE.fullmatch(remote)
         if not scp or (os.name == "nt" and PureWindowsPath(remote).drive):
             # File origins depend on the filesystem and can name unrelated repositories
             # even when two machines or checkouts use the same spelling.
             return "", remote
-        canonical = f"ssh://{scp[1].lower()}/{scp[2].lstrip('/')}"
+        if not legacy:
+            host = scp["host"].removeprefix("[").removesuffix("]").lower()
+            return _ssh_origin(scp["user"], host, None, scp["path"]), ""
+        canonical = f"ssh://{scp['host'].lower()}/{scp['path'].lstrip('/')}"
         canonical = canonical.split("?", 1)[0].split("#", 1)[0]
     canonical = canonical.rstrip("/").removesuffix(".git")
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest(), ""
+
+
+def _ssh_origin(user, host, port, path, query="", fragment=""):
+    # SCP paths without a leading slash resolve relative to the SSH user's
+    # home. Keep those distinct from absolute paths and from other accounts.
+    target = ("ssh", user, host, port, path, query, fragment)
+    return hashlib.sha256(json.dumps(target).encode("utf-8")).hexdigest()
 
 
 def _fingerprint(info: os.stat_result) -> tuple[int, int, int]:
@@ -161,7 +181,9 @@ def _inspect(root: Path, checkout: Path, directory: os.stat_result, final_path: 
     _entry(common / "objects", stat.S_IFDIR)
     config_path = common / "config"
     config_info = _entry(config_path, stat.S_IFREG)
-    remote, local_origin = _remote_evidence(_origin(_read(config_path, 1024 * 1024)))
+    origin = _origin(_read(config_path, 1024 * 1024))
+    remote, local_origin = _remote_evidence(origin)
+    legacy_remote, legacy_local = _remote_evidence(origin, legacy=True)
     git_fingerprint = _fingerprint(git_info)
     location = final_path or checkout
     identity = (
@@ -177,7 +199,7 @@ def _inspect(root: Path, checkout: Path, directory: os.stat_result, final_path: 
         remote,
         local_origin,
     )
-    return {
+    evidence = {
         "identity": hashlib.sha256(repr(identity).encode("utf-8")).hexdigest(),
         # Worktrees have distinct checkout identities but share Git storage.
         # This grouping key is private, even when no network origin exists.
@@ -187,6 +209,15 @@ def _inspect(root: Path, checkout: Path, directory: os.stat_result, final_path: 
         "remote": remote,
         "name": location.name,
     }
+    if (legacy_remote, legacy_local) != (remote, local_origin):
+        evidence["legacy"] = {
+            "identity": hashlib.sha256(repr(identity[:-2] + (legacy_remote, legacy_local))
+                                       .encode("utf-8")).hexdigest(),
+            "repository": legacy_remote,
+            "remote": legacy_remote,
+            "name": location.name,
+        }
+    return evidence
 
 
 def inspect_checkout(folder: Path, relative: str) -> dict:

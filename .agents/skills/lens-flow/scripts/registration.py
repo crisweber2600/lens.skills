@@ -134,28 +134,38 @@ def staged_clone(path, receipt):
         evidence = inspect_path(checkout, final_path=path)
     except ValueError:
         raise ValueError("The clone destination changed and the staged checkout is unavailable.") from None
-    require(evidence == receipt["evidence"], "The staged checkout changed. Preserve its contents.")
+    require(evidence == receipt["evidence"] and remotes.clone_content(checkout) == receipt["content"],
+            "The staged checkout changed. Preserve its contents.")
+    remotes.clean_clone(checkout)
     return checkout
 
 
-def check_inputs(draft, allow_uninstalled=False):
+def check_inputs(draft, home, allow_uninstalled=False):
     planned = draft.get("clones", {})
     installed = draft.get("write", {}).get("installed", {})
     for relative in draft["selection"]:
         if relative in planned:
             if allow_uninstalled and not os.path.lexists(relative):
                 path = Path(relative)
-                remotes.check_destination(path, planned[relative]["parent"])
+                remotes.check_destination(path, planned[relative]["parent"], home)
                 if relative in installed:
                     staged_clone(path, installed[relative])
                 continue
             require(relative in installed, "The clone destination changed. Preserve its contents.")
+            path = Path(relative)
+            remotes.check_clone_location(path, home)
             expected = installed[relative]["evidence"]
         else:
             expected = draft["candidates"][relative]
         actual = remotes.checkout_evidence(draft, relative)
-        require(actual == expected,
+        require(actual == expected or (
+            "sources" not in draft and actual.get("legacy") == expected
+        ),
                 "The checkout changed after discovery. Review a fresh setup.")
+        if relative in installed:
+            require(remotes.clone_content(Path(relative)) == installed[relative]["content"],
+                    "The cloned checkout changed before verification. Preserve its contents.")
+            remotes.clean_clone(Path(relative))
 
 
 def registration(draft, data, bindings):
@@ -235,6 +245,7 @@ def finish_move(source, destination, expected):
 
 class Registration:
     def __init__(self, home, topic):
+        self.home = home
         actor = digest(encode([str(Path.home().resolve()), getattr(os, "getuid", lambda: None)()]))
         self.context = digest(encode([str(home), actor, topic]))
         self.map_path = home / "lens-repositories.json"
@@ -286,7 +297,7 @@ class Registration:
         store(self.state, draft)
 
     def approve(self, draft):
-        check_inputs(draft, allow_uninstalled=True)
+        check_inputs(draft, self.home, allow_uninstalled=True)
         base, current = self.base()
         require(base == draft["base"], "Stale map. Review the changed selection first.")
         draft["write"] = registration(draft, current, self.locations())
@@ -301,7 +312,7 @@ class Registration:
     def assert_clone_approval(self, draft):
         require(self.load() == draft, "Stale draft. Review the new selection.")
         require(self.base()[0] == draft["base"], "Stale map. Preserve the newer edit.")
-        check_inputs(draft, allow_uninstalled=True)
+        check_inputs(draft, self.home, allow_uninstalled=True)
 
     def materialize(self, draft):
         for key, details in draft.get("clones", {}).items():
@@ -311,7 +322,7 @@ class Registration:
             if os.path.lexists(path):
                 # An earlier attempt is only reusable if its installed identity
                 # matches the receipt written before the move.
-                check_inputs(draft, allow_uninstalled=True)
+                check_inputs(draft, self.home, allow_uninstalled=True)
                 continue
             self.assert_clone_approval(draft)
             receipts = draft["write"].get("installed", {})
@@ -327,9 +338,11 @@ class Registration:
                 evidence = inspect_path(checkout, final_path=path)
                 require(evidence["remote"] == draft["candidates"][key]["remote"],
                         "The cloned checkout does not match the approved Git URL.")
+                remotes.clean_clone(checkout)
+                content = remotes.clone_content(checkout)
                 self.assert_clone_approval(draft)
                 draft["write"].setdefault("installed", {})[key] = {
-                    "evidence": evidence, "staging": checkout.parent.name,
+                    "evidence": evidence, "staging": checkout.parent.name, "content": content,
                 }
                 self.save_write(draft)
                 remotes.install_clone(checkout, path)
@@ -342,7 +355,7 @@ class Registration:
         expected = digest(encode(target))
         if draft["status"] == "saving" and not draft.get("publishing"):
             self.materialize(draft)
-        check_inputs(draft)
+        check_inputs(draft, self.home)
         if draft["status"] == "saving":
             finish_move(stage, self.map_path, expected)
         current, _ = read_map(self.map_path)
@@ -356,7 +369,7 @@ class Registration:
             require(draft["status"] == "saving" and (current == draft["base"] or claimed),
                     "Stale map. Preserve the newer edit.")
             stage_map(stage, target)
-            check_inputs(draft)
+            check_inputs(draft, self.home)
             require(self.load() == draft, "Stale draft. Review the new selection.")
             draft["publishing"] = True
             store(self.state, draft)
@@ -375,7 +388,7 @@ class Registration:
 
     def verify(self, draft):
         require("write" in draft, "This selection has not been approved.")
-        check_inputs(draft)
+        check_inputs(draft, self.home)
         _, data = read_map(self.map_path)
         require(data == draft["write"]["target"], "Saved map differs from the approved result.")
         if draft["status"] == "saved":
