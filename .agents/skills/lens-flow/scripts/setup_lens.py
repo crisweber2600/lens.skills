@@ -10,6 +10,7 @@ sys.dont_write_bytecode = True
 from bundle import check_setup_install
 from inventory import discover
 from registration import Registration, locked, require, unique_fields
+from remotes import collect_sources, git_url
 
 
 def validate_selection(selection, candidates):
@@ -26,6 +27,22 @@ def validate_selection(selection, candidates):
                     and not any(c in label for c in "/\\:"),
                     "Use product names without paths or control characters.")
         require(len({label.casefold() for label in labels}) == len(labels), "Repeated product link.")
+
+
+def read_json(arg):
+    return json.loads(sys.stdin.read() if arg == "-" else arg, object_pairs_hook=unique_fields)
+
+
+def validate_draft_selection(draft):
+    selection = draft["selection"]
+    validate_selection(selection, draft["candidates"])
+    if "sources" in draft:
+        selected = set(map(Path, selection))
+        for key in selection.keys() & draft["clones"].keys():
+            path = Path(key)
+            require(not any(other != path and (path in other.parents or other in path.parents)
+                            for other in selected),
+                    "Choose clone destinations outside other selected checkout paths.")
 
 
 def alternatives(candidates):
@@ -53,6 +70,14 @@ def response(draft):
             groups.setdefault(label, []).append(shown)
         for label, paths in groups.items():
             lines.append(f"{label}   {', '.join(paths)}")
+        for path, details in draft.get("clones", {}).items():
+            if path in selection:
+                lines.append(f"Clone {details['url']} to {path}")
+        for entry in draft.get("sources", {}).get("remotes", []):
+            origin = git_url(entry["url"])[1]
+            for key in selection:
+                if key not in draft["clones"] and draft["candidates"][key]["remote"] == origin:
+                    lines.append(f"Reuse {key} for {entry['url']}")
         omitted = dict.fromkeys(excluded)
         for paths in alternatives(draft["candidates"]):
             if all(path in omitted for path in paths):
@@ -81,21 +106,23 @@ def run(args):
     home = Path.cwd().resolve()
     with locked(home, args.topic):
         manager = Registration(home, args.topic)
-        if args.action in ("scan", "empty"):
+        if args.action in ("scan", "sources", "empty"):
             if manager.state.exists():
                 require(manager.load()["status"] != "saving", "Resume the interrupted save first.")
             if args.action == "scan":
                 folder = Path(os.path.abspath(args.folder))
                 candidates, selection = discover(folder, home)
                 require(all(path.isprintable() for path in candidates), "Invalid characters in a checkout name.")
-                for options in alternatives(candidates):
-                    for path in options:
-                        selection.pop(path, None)
-                validate_selection(selection, candidates)
+                draft = {"folder": str(folder), "candidates": candidates, "selection": selection}
+            elif args.action == "sources":
+                draft = collect_sources(read_json(args.sources), home, manager.locations())
             else:
-                folder, candidates, selection = "", {}, {}
-            draft = {"folder": str(folder), "candidates": candidates, "selection": selection,
-                     "base": manager.base()[0], "status": "pending", "clarified": False}
+                draft = {"folder": "", "candidates": {}, "selection": {}}
+            for options in alternatives(draft["candidates"]):
+                for path in options:
+                    draft["selection"].pop(path, None)
+            validate_draft_selection(draft)
+            draft.update(base=manager.base()[0], status="pending", clarified=False)
             manager.save(draft)
         else:
             draft = manager.load()
@@ -109,10 +136,9 @@ def run(args):
                     manager.approve(draft)
                 else:
                     if args.action == "select":
-                        raw = sys.stdin.read() if args.selection == "-" else args.selection
-                        selection = json.loads(raw, object_pairs_hook=unique_fields)
-                        validate_selection(selection, draft["candidates"])
+                        selection = read_json(args.selection)
                         draft["selection"] = selection
+                        validate_draft_selection(draft)
                     draft["clarified"] = args.action == "clarify"
                     manager.save(draft)
             elif args.action == "resume":
@@ -120,7 +146,14 @@ def run(args):
             elif args.action == "verify" or draft["status"] == "saved":
                 require(draft["status"] == "saved", "No completed approval. Check the current draft.")
                 manager.verify(draft)
-        return response(draft)
+        result = response(draft)
+    if args.action in ("approve", "resume") and draft["status"] == "saved":
+        from refresh import after_setup
+
+        warnings = after_setup(home)
+        if warnings:
+            result["warnings"] = warnings
+    return result
 
 
 def main():
@@ -128,6 +161,7 @@ def main():
     parser.add_argument("--topic", default="setup")
     actions = parser.add_subparsers(dest="action", required=True)
     actions.add_parser("scan").add_argument("folder")
+    actions.add_parser("sources").add_argument("sources", help="JSON object, or - for standard input")
     for command in ("empty", "show", "verify", "resume"):
         actions.add_parser(command)
     for command in ("select", "clarify", "approve", "restart"):

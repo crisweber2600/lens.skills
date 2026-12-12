@@ -141,7 +141,7 @@ def _fingerprint(info: os.stat_result) -> tuple[int, int, int]:
     return info.st_dev, info.st_ino, created
 
 
-def _inspect(root: Path, checkout: Path, directory: os.stat_result) -> dict:
+def _inspect(root: Path, checkout: Path, directory: os.stat_result, final_path: Path | None = None) -> dict:
     marker = checkout / ".git"
     marker_info = marker.lstat()
     gitdir = _git_directory(root, marker, marker_info)
@@ -163,8 +163,9 @@ def _inspect(root: Path, checkout: Path, directory: os.stat_result) -> dict:
     config_info = _entry(config_path, stat.S_IFREG)
     remote, local_origin = _remote_evidence(_origin(_read(config_path, 1024 * 1024)))
     git_fingerprint = _fingerprint(git_info)
+    location = final_path or checkout
     identity = (
-        os.path.normcase(os.fspath(checkout)),
+        os.path.normcase(os.fspath(location)),
         _fingerprint(directory),
         _fingerprint(marker_info),
         marker_info.st_mtime_ns if stat.S_ISREG(marker_info.st_mode) else 0,
@@ -184,7 +185,7 @@ def _inspect(root: Path, checkout: Path, directory: os.stat_result) -> dict:
             os.path.normcase(str(common)), _fingerprint(common_info)
         )).encode("utf-8")).hexdigest(),
         "remote": remote,
-        "name": checkout.name,
+        "name": location.name,
     }
 
 
@@ -202,6 +203,20 @@ def inspect_checkout(folder: Path, relative: str) -> dict:
         return _inspect(root, checkout, directory)
     except (OSError, ValueError, TypeError):
         raise ValueError("The selected checkout is unavailable or outside the discovery boundary.") from None
+
+
+def inspect_path(path: Path, final_path: Path | None = None) -> dict:
+    """Inspect a named checkout or project a staged clone at its approved final path."""
+    try:
+        if final_path is not None:
+            checkout = _folder(path)
+            _entry(checkout / ".git", stat.S_IFDIR)
+            return _inspect(checkout, checkout, checkout.stat(), final_path)
+        root = _folder(path.parent)
+        checkout = root / path.name
+        return _inspect(root, checkout, _entry(checkout, stat.S_IFDIR))
+    except (OSError, ValueError, TypeError):
+        raise ValueError("The supplied checkout is unavailable or has unsupported Git metadata.") from None
 
 
 def _file_dependencies(manifest: Path) -> list[str]:

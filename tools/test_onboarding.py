@@ -1,0 +1,243 @@
+"""Exercise remote setup through the CLI with real, disposable Git repositories."""
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+
+SCRIPTS = Path(__file__).resolve().parents[1] / ".agents/skills/lens-flow/scripts"
+CLI = SCRIPTS / "setup_lens.py"
+FAKE_TRANSPORT = r"""
+import json, os, runpy, subprocess, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import remotes
+log, repository, mode, target = sys.argv[2:6]
+install = remotes.install_clone
+run = subprocess.run
+def transport(argv, *args, **kwargs):
+    if argv[0] != 'git' or 'clone' not in argv:
+        return run(argv, *args, **kwargs)
+    assert argv[:7] == ['git', '-c', 'http.followRedirects=false', 'clone', '--quiet', '--template=', '--']
+    assert kwargs['env']['GIT_ALLOW_PROTOCOL'] == 'https:ssh'
+    url, destination = argv[7:]
+    destination = Path(destination)
+    with open(log, 'a', encoding='utf8') as stream:
+        stream.write(json.dumps([url, str(destination)]) + '\n')
+    if mode == 'fail':
+        destination.mkdir()
+        (destination / 'partial').write_text('discard')
+        return subprocess.CompletedProcess(argv, 1, stderr=b'Transport may print sensitive details.')
+    result = run(['git', 'clone', '--no-local', '--quiet', '--', repository, str(destination)], check=True)
+    run(['git', '-C', str(destination), 'remote', 'set-url', 'origin', url], check=True)
+    if mode == 'conflict':
+        Path(target).mkdir()
+        (Path(target) / 'other.txt').write_text('preserve')
+    return result
+def move(source, destination):
+    if mode == 'before-install':
+        os._exit(82)
+    install(source, destination)
+    if mode == 'interrupt':
+        os._exit(81)
+subprocess.run = transport
+remotes.install_clone = move
+sys.argv = sys.argv[6:]
+runpy.run_path(sys.argv[0], run_name='__main__')
+"""
+
+
+class OnboardingTest(unittest.TestCase):
+    reuse_url = "https://example.invalid/group/current.git"
+    clone_url = "ssh://git@example.invalid/group/next.git"
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name).resolve()
+        self.home = self.root / "home"
+        self.fixture = self.root / "fixture"
+        self.log = self.root / "clones.jsonl"
+        self.destination = self.root / "next"
+        self.map = self.home / "lens-repositories.json"
+        self.env = dict(os.environ, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
+        self.git(self.root, "init", "-q", str(self.home))
+        self.git(self.root, "init", "-q", str(self.fixture))
+        (self.fixture / "hello.txt").write_text("Hello from the fixture.", encoding="utf-8")
+        self.git(self.fixture, "add", "hello.txt")
+        self.git(self.fixture, "-c", "user.name=Setup Test", "-c", "user.email=setup@example.invalid",
+                 "commit", "-qm", "Initial")
+
+    def git(self, cwd, *args):
+        return subprocess.check_output(["git", *args], cwd=cwd, env=self.env, text=True)
+
+    def command(self, *args, data=None, mode="success", code=0):
+        proc = subprocess.run(
+            [sys.executable, "-B", "-c", FAKE_TRANSPORT, str(SCRIPTS), str(self.log), str(self.fixture), mode,
+             str(self.destination), str(CLI), *args],
+            input=None if data is None else json.dumps(data), cwd=self.home,
+            capture_output=True, encoding="utf-8", env=self.env,
+        )
+        self.assertEqual(proc.returncode, code, proc)
+        if code:
+            self.assertFalse(proc.stdout)
+            return proc.stderr
+        return json.loads(proc.stdout)
+
+    def draft(self, url=None, destination=None, **sources):
+        return self.command("sources", "-", data={
+            **sources, "remotes": [{"url": url or self.clone_url,
+                                    "destination": str(destination or self.destination)}],
+        })
+
+    def calls(self):
+        if not self.log.exists():
+            return []
+        return [json.loads(line) for line in self.log.read_text(encoding="utf-8").splitlines()]
+
+    def test_reuse_and_clone_only_after_current_selection(self):
+        existing = self.root / "existing"
+        self.git(self.root, "clone", "-q", "--no-local", str(self.fixture), str(existing))
+        self.git(existing, "remote", "set-url", "origin", self.reuse_url.removesuffix(".git"))
+        original = self.git(existing, "rev-parse", "HEAD")
+        unused = self.root / "unused"
+        draft = self.command("sources", "-", data={"paths": [str(existing)], "remotes": [
+            {"url": self.reuse_url, "destination": str(unused)},
+            {"url": self.clone_url, "destination": str(self.destination)},
+        ]})
+        self.assertIn(f"Reuse {existing} for {self.reuse_url}", draft["message"])
+        self.assertIn(f"Clone {self.clone_url} to {self.destination}", draft["message"])
+        selection = {str(existing): ["One", "Two"], str(self.destination): ["Two"]}
+        revised = self.command("select", draft["revision"], "-", data=selection)
+        self.assertIn("Stale approval", self.command("approve", draft["revision"], code=1))
+        self.assertEqual(self.calls(), [])
+        self.assertFalse(self.map.exists())
+        self.assertFalse(self.destination.exists())
+        self.assertFalse(unused.exists())
+
+        self.command("approve", revised["revision"])
+        self.assertEqual(self.command("verify")["selection"], selection)
+        ((url, staged),) = self.calls()
+        self.assertEqual(url, self.clone_url)
+        self.assertEqual(Path(staged).parent.parent, self.destination.parent)
+        self.assertFalse(Path(staged).exists())
+        self.assertFalse(unused.exists())
+        self.assertEqual(self.git(existing, "rev-parse", "HEAD"), original)
+        self.assertEqual(self.git(existing, "remote", "get-url", "origin").strip(),
+                         self.reuse_url.removesuffix(".git"))
+        self.assertEqual(self.git(self.destination, "remote", "get-url", "origin").strip(), self.clone_url)
+        self.assertEqual((self.destination / "hello.txt").read_text(encoding="utf-8"),
+                         "Hello from the fixture.")
+        raw_map = self.map.read_text(encoding="utf-8")
+        self.assertNotIn(self.clone_url, raw_map)
+        self.assertNotIn(str(self.root), raw_map)
+        persisted = json.loads(raw_map)
+        self.assertEqual([row["name"] for row in persisted["repositories"]], ["existing", "next"])
+        self.assertEqual([list(map(persisted["products"].get, row["products"]))
+                          for row in persisted["repositories"]], [["One", "Two"], ["Two"]])
+        bound, = (self.home / ".lens/.setup").glob("*.json")
+        self.assertCountEqual([item["path"] for item in json.loads(bound.read_bytes()).values()],
+                              [str(existing), str(self.destination)])
+        followup = self.draft(destination=unused)
+        self.assertEqual(list(followup["selection"]), [str(self.destination)])
+        self.assertEqual(len(self.calls()), 1)
+
+    def test_failed_clone_and_verified_retry(self):
+        draft = self.draft()
+        error = self.command("approve", draft["revision"], mode="fail", code=1)
+        self.assertIn("clone failed", error)
+        self.assertNotIn("sensitive details", error)
+        self.assertFalse(self.destination.exists())
+        self.assertFalse(self.map.exists())
+        self.assertFalse(list(self.root.glob(".lens-clone-*")))
+        self.assertEqual(self.command("show")["status"], "saving")
+        self.command("resume")
+        self.assertEqual(self.command("verify")["status"], "saved")
+        self.assertEqual(len(self.calls()), 2)
+
+    def test_interruption_after_verified_clone_does_not_retry_transport(self):
+        draft = self.draft()
+        self.command("approve", draft["revision"], mode="interrupt", code=81)
+        self.assertTrue(self.destination.is_dir())
+        self.assertFalse(self.map.exists())
+        self.command("resume")
+        self.assertEqual(self.command("verify")["status"], "saved")
+        self.assertEqual(len(self.calls()), 1)
+
+    def test_interruption_before_install_reuses_verified_staging(self):
+        draft = self.draft()
+        self.command("approve", draft["revision"], mode="before-install", code=82)
+        self.assertFalse(self.destination.exists())
+        (_, staging), = self.calls()
+        self.assertTrue(Path(staging).is_dir())
+        self.assertFalse(self.map.exists())
+        self.command("resume")
+        self.assertEqual(self.command("verify")["status"], "saved")
+        self.assertFalse(Path(staging).parent.exists())
+        self.assertEqual(len(self.calls()), 1)
+
+    def test_changed_destination_is_preserved_before_or_during_clone(self):
+        draft = self.draft()
+        self.destination.mkdir()
+        self.assertIn("destination changed", self.command("approve", draft["revision"], code=1))
+        self.assertEqual(self.calls(), [])
+        self.destination.rmdir()
+        self.assertIn("destination changed", self.command("approve", draft["revision"], mode="conflict", code=1))
+        self.assertEqual((self.destination / "other.txt").read_text(encoding="utf-8"), "preserve")
+        self.assertFalse(self.map.exists())
+        self.assertEqual(len(self.calls()), 1)
+        self.assertIn("destination changed", self.command("resume", code=1))
+        self.assertEqual(len(self.calls()), 1)
+        self.assertFalse(list(self.root.glob(".lens-clone-*")))
+
+    def test_conflicting_map_rejects_current_approval_without_transport(self):
+        draft = self.draft()
+        other = self.command("--topic", "other", "empty")
+        self.command("--topic", "other", "approve", other["revision"])
+        self.assertIn("Stale map", self.command("approve", draft["revision"], code=1))
+        self.assertEqual(self.calls(), [])
+        self.assertFalse(self.destination.exists())
+
+    def test_different_checkouts_of_same_remote_are_alternatives(self):
+        alternatives = [self.root / name for name in ("first", "second")]
+        for path in alternatives:
+            self.git(self.root, "init", "-q", str(path))
+            self.git(path, "remote", "add", "origin", self.reuse_url)
+        draft = self.draft(self.reuse_url, paths=list(map(str, alternatives)))
+        self.assertEqual(draft["selection"], {})
+        self.assertEqual(draft["excluded"], list(map(str, alternatives)))
+        self.assertIn("choose one", draft["message"])
+        self.command("select", draft["revision"], "-", data={str(path): ["One"] for path in alternatives}, code=1)
+        edited = self.command("select", draft["revision"], "-", data={str(alternatives[1]): ["One", "Two"]})
+        self.command("approve", edited["revision"])
+        self.assertEqual(self.calls(), [])
+        self.assertFalse(self.destination.exists())
+
+    def test_bad_sources_do_not_replace_an_existing_draft(self):
+        previous = self.command("empty")
+        secret = "very-private-token"
+        for remote in (f"https://{secret}@example.invalid/repo", f"https://example.invalid/repo?token={secret}",
+                       "ext::ssh bad", "file:///ignored", "-x"):
+            with self.subTest(remote=remote.split(":")[0]):
+                error = self.command("sources", "-", data={"remotes": [{
+                    "url": remote, "destination": str(self.destination),
+                }]}, code=1)
+                self.assertNotIn(secret, error)
+                self.assertIn("credential-free", error)
+                self.assertEqual(self.command("show")["revision"], previous["revision"])
+        for relative in ("next", str(self.home / ".lens/next")):
+            self.command("sources", "-", data={"remotes": [
+                {"url": self.clone_url, "destination": relative},
+            ]}, code=1)
+        self.assertEqual(self.calls(), [])
+        self.assertEqual(self.command("show")["revision"], previous["revision"])
+        self.assertFalse(any(secret in path.read_text(encoding="utf-8")
+                             for path in (self.home / ".lens").rglob("*.json")))
+
+
+if __name__ == "__main__":
+    unittest.main()

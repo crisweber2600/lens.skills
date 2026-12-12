@@ -8,10 +8,11 @@ import stat
 import subprocess
 import tempfile
 import uuid
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 
-from inventory import inspect_checkout
+import remotes
+from inventory import inspect_path
 
 
 def require(condition, message):
@@ -125,11 +126,36 @@ def read_map(path):
     return digest(raw), data
 
 
-def check_inputs(draft):
+def staged_clone(path, receipt):
+    name = receipt["staging"]
+    require(re.fullmatch(r"\.lens-clone-[a-z0-9_]+", name), "Invalid clone staging receipt.")
+    checkout = path.parent / name / "checkout"
+    try:
+        evidence = inspect_path(checkout, final_path=path)
+    except ValueError:
+        raise ValueError("The clone destination changed and the staged checkout is unavailable.") from None
+    require(evidence == receipt["evidence"], "The staged checkout changed. Preserve its contents.")
+    return checkout
+
+
+def check_inputs(draft, allow_uninstalled=False):
+    planned = draft.get("clones", {})
+    installed = draft.get("write", {}).get("installed", {})
     for relative in draft["selection"]:
-        actual = inspect_checkout(Path(draft["folder"]), relative)
-        require(actual == draft["candidates"][relative],
-                "The checkout changed after discovery. Review a fresh scan.")
+        if relative in planned:
+            if allow_uninstalled and not os.path.lexists(relative):
+                path = Path(relative)
+                remotes.check_destination(path, planned[relative]["parent"])
+                if relative in installed:
+                    staged_clone(path, installed[relative])
+                continue
+            require(relative in installed, "The clone destination changed. Preserve its contents.")
+            expected = installed[relative]["evidence"]
+        else:
+            expected = draft["candidates"][relative]
+        actual = remotes.checkout_evidence(draft, relative)
+        require(actual == expected,
+                "The checkout changed after discovery. Review a fresh setup.")
 
 
 def registration(draft, data, bindings):
@@ -142,7 +168,8 @@ def registration(draft, data, bindings):
         repository = candidate["repository"]
         repo_id = candidate["remote"] or bindings.get(repository, {}).get("id") or uuid.uuid4().hex
         require(repo_id not in chosen, "Multiple checkouts match one repository. Choose a single path.")
-        chosen[repo_id] = {"repository": repository, "path": str(Path(draft["folder"]) / relative)}
+        path = relative if "sources" in draft else str(Path(draft["folder"]) / relative)
+        chosen[repo_id] = {"repository": repository, "path": path}
         if repo_id not in by_id:
             by_id[repo_id] = {"id": repo_id, "name": candidate["name"], "products": []}
             data["repositories"].append(by_id[repo_id])
@@ -259,22 +286,63 @@ class Registration:
         store(self.state, draft)
 
     def approve(self, draft):
-        check_inputs(draft)
+        check_inputs(draft, allow_uninstalled=True)
         base, current = self.base()
         require(base == draft["base"], "Stale map. Review the changed selection first.")
         draft["write"] = registration(draft, current, self.locations())
-        draft["proof"] = digest(encode([draft["revision"], draft["write"]]))
         draft["status"] = "saving"
-        store(self.state, draft)
+        self.save_write(draft)
         self.resume(draft)
+
+    def save_write(self, draft):
+        draft["proof"] = digest(encode([draft["revision"], draft["write"]]))
+        store(self.state, draft)
+
+    def assert_clone_approval(self, draft):
+        require(self.load() == draft, "Stale draft. Review the new selection.")
+        require(self.base()[0] == draft["base"], "Stale map. Preserve the newer edit.")
+        check_inputs(draft, allow_uninstalled=True)
+
+    def materialize(self, draft):
+        for key, details in draft.get("clones", {}).items():
+            if key not in draft["selection"]:
+                continue
+            path = Path(key)
+            if os.path.lexists(path):
+                # An earlier attempt is only reusable if its installed identity
+                # matches the receipt written before the move.
+                check_inputs(draft, allow_uninstalled=True)
+                continue
+            self.assert_clone_approval(draft)
+            receipts = draft["write"].get("installed", {})
+            if key in receipts:
+                checkout = staged_clone(path, receipts[key])
+                remotes.install_clone(checkout, path)
+                with suppress(OSError):
+                    checkout.parent.rmdir()
+                continue
+            with tempfile.TemporaryDirectory(prefix=".lens-clone-", dir=path.parent) as staging:
+                checkout = Path(staging) / "checkout"
+                remotes.clone(details["url"], checkout)
+                evidence = inspect_path(checkout, final_path=path)
+                require(evidence["remote"] == draft["candidates"][key]["remote"],
+                        "The cloned checkout does not match the approved Git URL.")
+                self.assert_clone_approval(draft)
+                draft["write"].setdefault("installed", {})[key] = {
+                    "evidence": evidence, "staging": checkout.parent.name,
+                }
+                self.save_write(draft)
+                remotes.install_clone(checkout, path)
 
     def resume(self, draft):
         require(draft["status"] in ("saving", "saved"), "This selection has no active approval.")
-        check_inputs(draft)
         target = draft["write"]["target"]
         stage = self.folder / (draft["revision"] + ".part")
         previous = self.predecessor(draft)
         expected = digest(encode(target))
+        if draft["status"] == "saving" and not draft.get("publishing"):
+            self.materialize(draft)
+        check_inputs(draft)
         if draft["status"] == "saving":
             finish_move(stage, self.map_path, expected)
         current, _ = read_map(self.map_path)
@@ -319,4 +387,6 @@ class Registration:
 
 def revision(draft):
     fields = ("context", "nonce", "folder", "candidates", "selection", "base", "clarified")
+    if "sources" in draft:
+        fields += ("sources", "roots", "clones")
     return digest(encode([draft[field] for field in fields]))
