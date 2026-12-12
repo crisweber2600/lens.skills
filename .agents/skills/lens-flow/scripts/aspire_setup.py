@@ -15,6 +15,8 @@ SKILLS = (
     "aspire-deployment", "aspireify",
 )
 OPTIONAL_SKILLS = ("aspire-project-v2-migration", "aspire-terminals")
+ASPIREIFY_GUIDES = ("references/apphost-wiring.md", "references/scan-and-propose.md",
+                    "references/validation.md")
 SKILL_DIR = Path(".agents", "skills")
 ASPIRE_NAME = "aspire.exe" if os.name == "nt" else "aspire"
 # The official Aspire 17 marketplace source, pinned for a repeatable installation.
@@ -216,6 +218,20 @@ def _real_directory(path):
         raise RuntimeError(f"Expected a local directory at {path}.")
 
 
+def _aspireify_body(text):
+    # Setup runs without a YAML dependency. Recognize the official top-level name field.
+    parts = re.split(r"(?m)^---[ \t]*$", text, maxsplit=2)
+    if len(parts) != 3 or parts[0]:
+        return ""
+    names = re.findall(r"(?m)^name[ \t]*:(.*)$", parts[1])
+    if len(names) != 1 or not re.fullmatch(r"""[ \t]+(["']?)aspireify\1(?:[ \t]+#.*)?[ \t]*""", names[0]):
+        return ""
+    body = parts[2]
+    if not any(line.strip() and not line.lstrip().startswith("#") for line in body.splitlines()):
+        return ""
+    return body
+
+
 def _complete_skill(path):
     try:
         if _is_link(path) or not path.is_dir():
@@ -224,13 +240,25 @@ def _complete_skill(path):
         if _is_link(skill_file) or not skill_file.is_file():
             return False
         text = skill_file.read_text("utf-8-sig")
+        is_aspireify = path.name == "aspireify"
+        link = r"\]\(\s*(<[^>\r\n]+>|[^\s)]+)"
+        if is_aspireify:
+            text = _aspireify_body(text)
+            # A truncated wiring link cannot establish that the workflow is usable.
+            link += r"""(?:\s+(?:"[^"]*"|'[^']*'|\([^)]*\)))?\s*\)"""
         if not text.strip():
             return False
         # An interrupted copy may have the entry point but none of its local references.
-        for destination in re.findall(r"\]\(\s*(<[^>\r\n]+>|[^\s)]+)", text):
+        assets = set()
+        for destination in re.findall(link, text):
             name = destination.strip("<>").partition("#")[0].removeprefix("./")
-            if not name.startswith(("references/", "scripts/", "assets/")):
-                continue
+            if name.startswith(("references/", "scripts/", "assets/")):
+                assets.add(name)
+        if is_aspireify:
+            if "references/apphost-wiring.md" not in assets:
+                return False
+            assets.update(ASPIREIFY_GUIDES)
+        for name in assets:
             asset = path
             for part in name.split("/"):
                 if not re.fullmatch(r"[\w. -]+", part) or part.endswith((".", " ")):
@@ -239,6 +267,8 @@ def _complete_skill(path):
                 if _is_link(asset):
                     return False
             if not asset.is_file() or asset.stat().st_size == 0:
+                return False
+            if is_aspireify and name in ASPIREIFY_GUIDES and not asset.read_text("utf-8-sig").strip():
                 return False
     except (OSError, UnicodeDecodeError):
         return False

@@ -13,6 +13,28 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / ".agents/skills/len
 
 import aspire_setup
 
+ASPIREIFY_HEADER = """---
+name: aspireify
+description: Connect an existing application to an Aspire AppHost.
+---
+# Aspireify
+"""
+ASPIREIFY_ENTRY = ASPIREIFY_HEADER + (
+    "First [review the services](references/scan-and-propose.md). "
+    "Then [wire the AppHost](references/apphost-wiring.md) and [validate it](references/validation.md).\n"
+)
+GUIDES = {
+    "references/scan-and-propose.md": "Identify the services and their dependencies.",
+    "references/apphost-wiring.md": "Add each approved service to the AppHost.",
+    "references/validation.md": "Check each service reference against the plan.",
+}
+
+
+def skill_files(name):
+    if name == "aspireify":
+        return {"SKILL.md": ASPIREIFY_ENTRY, **GUIDES}
+    return {"SKILL.md": f"# {name}"}
+
 
 class AspireSetupTests(unittest.TestCase):
     def setUp(self):
@@ -25,9 +47,10 @@ class AspireSetupTests(unittest.TestCase):
 
     def stage(self, destination, names=aspire_setup.SKILLS):
         for name in names:
-            skill = destination / name
-            skill.mkdir(parents=True)
-            (skill / "SKILL.md").write_text(f"# {name}", encoding="utf-8")
+            for relative, text in skill_files(name).items():
+                path = destination / name / relative
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text, encoding="utf-8")
 
     def link_directory(self, link, target):
         try:
@@ -64,7 +87,9 @@ class AspireSetupTests(unittest.TestCase):
             skills = self.home / aspire_setup.SKILL_DIR
             self.stage(skills, ["aspireify", "unrelated"])
             existing = skills / "aspireify/SKILL.md"
-            existing.write_text("user edit", encoding="utf-8")
+            edited = ASPIREIFY_ENTRY.replace("name: aspireify", 'name: "aspireify" # Home Repo')
+            edited += "Keep the project's existing service names.\n"
+            existing.write_text(edited, encoding="utf-8")
             result = aspire_setup.run(self.home)
             rerun = aspire_setup.run(self.home)
             installer.assert_not_called()
@@ -72,7 +97,7 @@ class AspireSetupTests(unittest.TestCase):
         self.assertEqual(result["status"], "ready")
         self.assertEqual(len(result["added"]), len(aspire_setup.SKILLS) - 1)
         self.assertEqual(result["preserved"], [".agents/skills/aspireify"])
-        self.assertEqual(existing.read_text(encoding="utf-8"), "user edit")
+        self.assertEqual(existing.read_text(encoding="utf-8"), edited)
         self.assertTrue((skills / "unrelated/SKILL.md").is_file())
         self.assertFalse((skills / "playwright-cli").exists())
         self.assertFalse((self.home / ".github").exists())
@@ -92,7 +117,8 @@ class AspireSetupTests(unittest.TestCase):
             self.assertEqual(url, aspire_setup.SKILLS_RELEASE)
             with ZipFile(destination, "w") as archive:
                 for name in (*aspire_setup.SKILLS, *aspire_setup.OPTIONAL_SKILLS):
-                    archive.writestr(f"aspire-skills-release/skills/{name}/SKILL.md", f"# {name}")
+                    for relative, text in skill_files(name).items():
+                        archive.writestr(f"aspire-skills-release/skills/{name}/{relative}", text)
                 archive.writestr("aspire-skills-release/.mcp.json", "{}")
 
         with patch.object(aspire_setup, "find_cli", return_value=None), patch.object(
@@ -157,21 +183,58 @@ class AspireSetupTests(unittest.TestCase):
 
     def test_missing_or_broken_staged_aspireify_prevents_publication(self):
         source = self.root / "source"
-        self.stage(source, [name for name in aspire_setup.SKILLS if name != "aspireify"])
+        self.stage(source)
         skill = source / "aspireify/SKILL.md"
+        skill.unlink()
         with patch.object(aspire_setup, "find_cli", return_value=self.cli), patch.object(
             aspire_setup, "_agent_init", return_value=(source, "Staged")
         ):
-            for content in (None, b" ", b"[Guide](references/guide.md)", b"\xff",
-                            b'[Guide](references/guide.md "Install")', b"[Guide](<references/guide.md>)"):
+            for content in (None, b" ", b"\xff", b"user edit", ASPIREIFY_HEADER.encode(),
+                            ASPIREIFY_ENTRY.replace("name: aspireify", "name: deploy").encode(),
+                            (ASPIREIFY_ENTRY + '[Guide](references/guide.md "Install")').encode(),
+                            (ASPIREIFY_ENTRY + "[Guide](<references/guide.md>)").encode()):
                 with self.subTest(content=content):
                     if content is not None:
-                        skill.parent.mkdir(exist_ok=True)
                         skill.write_bytes(content)
                     result = aspire_setup.run(self.home)
                     self.assertEqual(result["status"], "error")
                     self.assertIn("aspireify", result["message"])
                     self.assertEqual(list(self.home.iterdir()), [])
+
+    def test_aspireify_rejects_placeholders_and_other_skills_without_overwriting_them(self):
+        source = self.root / "source"
+        self.stage(source)
+        self.stage(self.home / aspire_setup.SKILL_DIR)
+        entry = self.home / aspire_setup.SKILL_DIR / "aspireify/SKILL.md"
+        for content in ("user edit", "# Aspireify", ASPIREIFY_HEADER + "## Next steps\n",
+                        ASPIREIFY_HEADER + "## [Wiring](references/apphost-wiring.md)\n",
+                        ASPIREIFY_HEADER + "Use [guide](references/apphost-wiring.md",
+                        ASPIREIFY_HEADER + "user edit\n",
+                        ASPIREIFY_ENTRY.replace("name: aspireify", "name:aspireify"),
+                        ASPIREIFY_ENTRY.replace("name: aspireify", "name: deploy"),
+                        ASPIREIFY_ENTRY.replace("name: aspireify", "name: deploy\nname: aspireify"),
+                        ASPIREIFY_ENTRY.replace("name: aspireify", "metadata:\n  name: aspireify")):
+            with self.subTest(content=content):
+                entry.write_text(content, "utf-8")
+                self.assertFalse(aspire_setup.aspireify_available(self.home))
+                with self.assertRaisesRegex(RuntimeError, "incomplete.*aspireify"):
+                    aspire_setup._publish(self.home, source, [], [])
+                self.assertEqual(entry.read_text("utf-8"), content)
+
+    def test_aspireify_needs_the_local_wiring_guides_even_with_edited_instructions(self):
+        self.stage(self.home / aspire_setup.SKILL_DIR, ["aspireify"])
+        local = self.home / aspire_setup.SKILL_DIR / "aspireify"
+        edited = ASPIREIFY_HEADER + 'Use [our AppHost guide](./references/apphost-wiring.md#setup "Install").\n'
+        (local / "SKILL.md").write_text(edited, "utf-8")
+        self.assertTrue(aspire_setup.aspireify_available(self.home))
+        for relative, content in GUIDES.items():
+            with self.subTest(relative=relative):
+                guide = local / relative
+                guide.write_text(" \n", "utf-8")
+                self.assertFalse(aspire_setup.aspireify_available(self.home))
+                guide.unlink()
+                self.assertFalse(aspire_setup.aspireify_available(self.home))
+                guide.write_text(content, "utf-8")
 
     def test_aspireify_check_is_local_and_read_only(self):
         self.stage(self.root / aspire_setup.SKILL_DIR, ["aspireify"])
@@ -183,14 +246,14 @@ class AspireSetupTests(unittest.TestCase):
             local = self.home / aspire_setup.SKILL_DIR / "aspireify"
             local.mkdir(parents=True)
             self.assertFalse(aspire_setup.aspireify_available(self.home))
+            self.stage(self.home / aspire_setup.SKILL_DIR, ["aspireify"])
             entry = local / "SKILL.md"
             entry.write_bytes(b"\xff")
             self.assertFalse(aspire_setup.aspireify_available(self.home))
             for link in ("[Guide](./references/guide.md#install)", '[Guide](references/guide.md "Install")',
                          "[Guide](<references/guide.md>)"):
-                entry.write_text(link, "utf-8")
+                entry.write_text(ASPIREIFY_ENTRY + link, "utf-8")
                 self.assertFalse(aspire_setup.aspireify_available(self.home), link)
-            (local / "references").mkdir()
             (local / "references/guide.md").write_text("# Install", "utf-8")
             self.assertTrue(aspire_setup.aspireify_available(self.home))
             discover.assert_not_called()
@@ -200,10 +263,7 @@ class AspireSetupTests(unittest.TestCase):
         external = self.root / "external"
         skill = aspire_setup.SKILL_DIR / "aspireify"
         references = skill / "references"
-        (external / references).mkdir(parents=True)
-        (external / references / "guide.md").write_text("# Guide", "utf-8")
-        entry = "[Guide](references/guide.md)"
-        (external / skill / "SKILL.md").write_text(entry, "utf-8")
+        self.stage(external / aspire_setup.SKILL_DIR, ["aspireify"])
         self.assertTrue(aspire_setup.aspireify_available(external))
         for directory in (skill.parent.parent, skill.parent, skill, references):
             with self.subTest(directory=directory):
@@ -211,7 +271,7 @@ class AspireSetupTests(unittest.TestCase):
                 link = home / directory
                 link.parent.mkdir(parents=True)
                 if directory == references:
-                    (home / skill / "SKILL.md").write_text(entry, "utf-8")
+                    (home / skill / "SKILL.md").write_text(ASPIREIFY_ENTRY, "utf-8")
                 self.link_directory(link, external / directory)
                 self.assertTrue((home / skill / "SKILL.md").is_file())
                 self.assertFalse(aspire_setup.aspireify_available(home))
@@ -231,13 +291,12 @@ class AspireSetupTests(unittest.TestCase):
         source = self.root / "source"
         self.stage(source)
         local = self.home / aspire_setup.SKILL_DIR / "aspireify"
-        local.mkdir(parents=True)
-        header = "[Required](references/guide.md#install)"
+        self.stage(self.home / aspire_setup.SKILL_DIR, ["aspireify"])
+        header = ASPIREIFY_ENTRY + "[Required](references/guide.md#install)"
         (local / "SKILL.md").write_text(header, "utf-8")
         with self.assertRaisesRegex(RuntimeError, "incomplete.*aspireify"):
             aspire_setup._publish(self.home, source, [], [])
         self.assertEqual((local / "SKILL.md").read_text("utf-8"), header)
-        (local / "references").mkdir()
         (local / "references/guide.md").write_text("# Install", "utf-8")
         self.assertTrue(aspire_setup._complete_skill(local))
 
