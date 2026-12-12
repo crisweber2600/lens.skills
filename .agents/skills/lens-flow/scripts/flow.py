@@ -7,9 +7,11 @@
 import argparse
 import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
+import uuid
 from datetime import datetime, timezone
 from graphlib import TopologicalSorter
 from pathlib import Path
@@ -18,6 +20,9 @@ import yaml
 
 sys.dont_write_bytecode = True
 from bundle import PSTACK, SKILL, check_install
+import proof
+import refresh
+from registration import local, private_dir, protect, read_map, store
 
 BMAD = SKILL / "methods/bmad/brainstorming"
 
@@ -35,13 +40,11 @@ def ideas(folder, action, *args):
 
 def session(name):
     require(re.fullmatch("[a-z0-9]+(-[a-z0-9]+)*", name), "Use a lowercase topic slug.")
-    folder = Path(".lens") / name
-    require(folder.resolve() == Path.cwd().resolve() / folder, "Session must stay inside this project.")
+    folder = local(local(Path.cwd() / ".lens") / name)
     if folder.is_dir():
         for entry in folder.iterdir():
             if entry.suffix in (".md", ".json", ".yaml"):
-                require(entry.resolve().parent == folder.resolve() and not entry.is_symlink(),
-                        f"Session record must be local: {entry.name}")
+                local(entry)
     return folder
 
 
@@ -112,7 +115,10 @@ def next_step(plan):
             "Include success and boundary examples.")
     for name, example in examples.items():
         require(re.fullmatch("[a-z][a-z0-9-]*", name), "Use lowercase example slugs.")
-        require(name != "decision-review", "The decision-review filename is reserved.")
+        require(name not in {"decision-review", "scope", "checkpoint", "approval", "product", "history",
+                             "pending", "progress", "state", "approval-log", "session"},
+                f"The {name} filename is reserved.")
+        proof.relative_components(name)
         if not all(isinstance(example[k], str) and example[k].strip()
                    for k in ("given", "when", "then", "observe")):
             return f"Complete the example and its proof method: {name}."
@@ -126,7 +132,7 @@ def brief_for(folder, plan_text, args):
     path = folder / "decision-review.json"
     if args.action == "review":
         review = dict(inputs=fingerprint, reviewer=args.by, result=args.result)
-        path.write_text(json.dumps(review, indent=2, ensure_ascii=False), "utf-8")
+        store(path, review)
         print(f"Recorded decision review in {path}.")
         return
     review = json.loads(path.read_text("utf-8")) if path.exists() else {}
@@ -147,18 +153,47 @@ def brief_for(folder, plan_text, args):
             f"```yaml\n{plan_text.rstrip()}\n```\n")
 
 
+def checkout_for(folder, root, key):
+    from wiki import _bindings
+    from wiki_git import discover_checkout
+    _, data = read_map(root / "lens-repositories.json")
+    repo = next((row for row in data["repositories"] if row["id"] == key), None)
+    require(repo, "Unknown repository in the Home Repo map.")
+    topic = root.joinpath(*folder.relative_to(root).parts[:2])
+    binding = local(topic / "product.json")
+    if binding.exists():
+        record = json.loads(binding.read_bytes())
+        require(record["home"] == str(root) and record["topic"] == topic.name and
+                record["product"] in repo["products"], "Repository does not belong to this product.")
+    else:
+        require(len(data["products"]) == 1, "Bind the topic to its product first.")
+    matches = _bindings(root, lambda warning: None).get(key, [])
+    require(len(matches) == 1, "Resolve this repository's local binding through Setup Lens.")
+    return discover_checkout(*matches[0])
+
+
 def sources(folder, paths):
     root = Path.cwd().resolve()
     result = {}
     for name in paths:
-        file = Path(name).resolve()
-        require(file.is_relative_to(root), f"Expected a project source file: {name}")
-        parts = file.relative_to(root).parts
+        anchor = root
+        if name.startswith("repo:"):
+            _, key, relative = name.split(":", 2)
+            anchor = checkout_for(folder, root, key)
+            file = anchor.joinpath(*proof.relative_components(relative))
+        else:
+            file = root / name
+        require(file.is_relative_to(anchor), f"Expected a project source file: {name}")
+        parts = file.relative_to(anchor).parts
+        require(not any(part.casefold() in {"..", ".git"} or ":" in part for part in parts),
+                f"Unsafe project source file: {name}")
         if any(part.casefold() == ".lens" for part in parts):
-            require(file.is_relative_to(folder.resolve())
-                    and all(part.casefold() != ".lens" for part in parts[1:]),
+            require(not name.startswith("repo:") and file.is_relative_to(folder)
+                    and all(part.casefold() != ".lens" for part in parts[1:])
+                    and "journeys" not in [part.casefold() for part in file.relative_to(folder).parts],
                     f"Cannot watch a different Lens session: {name}")
-        require(file.is_file(), f"Expected a project source file: {name}")
+        proof.checked_path(anchor, file)
+        require(local(file).is_file(), f"Expected a project source file: {name}")
         with file.open("rb") as stream:
             result[name] = hashlib.file_digest(stream, "sha256").hexdigest()
     return result
@@ -166,15 +201,24 @@ def sources(folder, paths):
 
 def check(folder, case, command, fingerprint, watched):
     require(command, "Supply a check command after --")
-    record = dict(brief=fingerprint, case=case, command=command, cwd=str(Path.cwd()),
+    run_id = uuid.uuid4().hex
+    record = dict(brief=fingerprint, case=case, command=command, cwd=str(Path.cwd()), run=run_id,
                   started=datetime.now(timezone.utc).isoformat(), exit=None)
-    path = folder / f"{case}.json"
-    path.write_text(json.dumps(record, indent=2), "utf-8")
+    path = local(folder / f"{case}.json")
+    if path.exists():
+        old = json.loads(path.read_bytes())
+        archive = private_dir(private_dir(folder, "attempts"), case)
+        key = uuid.UUID(old["run"]).hex if "run" in old else uuid.uuid4().hex
+        store(archive / f"{key}.json", old)
+    store(path, record)
     record["sources"] = sources(folder, watched)
-    result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    record.update(exit=result.returncode, output=result.stdout.decode("utf-8", "replace"))
-    path.write_text(json.dumps(record, indent=2, ensure_ascii=False), "utf-8")
+    result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                            env=dict(os.environ, LENS_PROOF_RUN=run_id))
+    record.update(exit=result.returncode, output=result.stdout.decode("utf-8", "replace"),
+                  finished=datetime.now(timezone.utc).isoformat())
+    store(path, record)
     print(record["output"])
+    print(f"LENS_PROOF_RUN={run_id}")
     print(f"{case} exit {result.returncode} | {path}")
     return result.returncode
 
@@ -182,16 +226,25 @@ def check(folder, case, command, fingerprint, watched):
 def run(args):
     if args.action != "status":
         files = check_install()
+        if args.action == "refresh":
+            return refresh.run(args)
         if args.action == "methods":
             print("\n".join(files))
             return
     folder = session(args.name)
     if args.action == "start":
         require(not folder.exists(), "Session already exists. Use status.")
+        if args.product:
+            refresh.product_id(Path.cwd(), args.product)
         ideas(folder, "start", "--topic", args.topic, "--goal", args.goal, "--mode", args.mode)
+        protect(folder)
+        refresh.session_refresh(Path.cwd(), folder, args.product)
         print(f"BMad techniques and mode references: {BMAD}")
         return
     plan_path = folder / "plan.yaml"
+    if args.action == "status":
+        require(folder.is_dir(), "Missing topic. Start it first.")
+        refresh.session_refresh(Path.cwd(), folder, args.product)
     if args.action == "note":
         require(not plan_path.exists(), "Brainstorm closed. Update plan.yaml.")
         ideas(folder, "add", "--type", args.kind, "--by", args.by, "--text", args.text)
@@ -224,6 +277,10 @@ def run(args):
         return
     require(current, "Missing or stale brief. Review the plan and run handoff.")
     fingerprint = digest(brief)
+    if getattr(args, "proof_action", False):
+        if proof.run(args, folder, plan, fingerprint, sources):
+            refresh.session_refresh(Path.cwd(), session(args.name))
+        return
     if args.action == "check":
         require(args.case in plan["examples"], "Unknown example.")
         return check(folder, args.case, args.command, fingerprint, args.source)
@@ -248,12 +305,16 @@ def run(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     actions = parser.add_subparsers(dest="action", required=True)
+    proof.add_commands(actions)
+    refresh.options(actions.add_parser("refresh", help="Refresh local Home Repo evidence once."))
     actions.add_parser("methods", help="Check and list the local methods that ship with Lens.")
     commands = {}
     for name in ("start", "note", "plan", "status", "review", "handoff", "check"):
         commands[name] = actions.add_parser(name)
         commands[name].add_argument("name")
     start = commands["start"]
+    for action in (start, commands["status"]):
+        action.add_argument("--product", type=nonempty)
     start.add_argument("--topic", type=nonempty, required=True)
     start.add_argument("--goal", type=nonempty, required=True)
     start.add_argument("--mode", choices=["partner", "facilitator", "autonomous"], default="facilitator")

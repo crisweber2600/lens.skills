@@ -95,12 +95,13 @@ def session_refresh(home, folder, product=None):
         print(f"Wiki refresh incomplete. {error}", file=sys.stderr)
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+def options(parser):
     parser.add_argument("--product", help="Registered product name or ID")
     parser.add_argument("--unattended", action="store_true", help="Keep findings for the next relevant topic")
     parser.add_argument("--json", action="store_true")
-    args = parser.parse_args()
+
+
+def run(args):
     result = once(Path.cwd().resolve(), args.product)
     result.pop("pending")
     if args.unattended:
@@ -120,6 +121,8 @@ def main():
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8")
     try:
-        sys.exit(main())
+        parser = argparse.ArgumentParser(description=__doc__)
+        options(parser)
+        sys.exit(run(parser.parse_args()))
     except (OSError, ValueError, KeyError, TypeError, RuntimeError, ImportError) as error:
         sys.exit(f"Lens refresh failed. {error}")
