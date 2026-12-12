@@ -92,6 +92,7 @@ class LensHooksTest(unittest.TestCase):
         self.hooks.parent.mkdir()
         handler = lens_hooks.handler("SessionStart")
         for raw in (b'{"hooks":{},"hooks":{}}', b'{"SessionStart":[]}', b'{"hooks":{"Stop":NaN}}',
+                    b'{"description":[],"hooks":{}}', b'{"$schema":"unknown","hooks":{}}',
                     b'{"hooks":{"Stop":[{"hooks":[{"type":"command"}]}]}}',
                     b'{"hooks":{"SessionStart":[{"hooks":[{"type":"mcp_tool","server":"a"}]}]}}',
                     json.dumps({"hooks": {"SessionStart": [{"matcher": "resume", "hooks": [handler]}]}}).encode(),
@@ -100,6 +101,31 @@ class LensHooksTest(unittest.TestCase):
                 self.hooks.write_bytes(raw)
                 self.install("incomplete")
                 self.assertEqual(self.hooks.read_bytes(), raw)
+
+    def test_existing_command_options_follow_codex_types(self):
+        def existing(**options):
+            command = {"type": "command", "command": "echo test", **options}
+            return {"description": None, "hooks": {"PreToolUse": [{"matcher": None, "hooks": [command]}]}}
+
+        original = existing(statusMessage=None, timeout=None, command_windows=None, additionalContextLimit=None)
+        result = json.loads(lens_hooks.merge(json.dumps(original).encode()))
+        self.assertEqual(result["hooks"]["PreToolUse"], original["hooks"]["PreToolUse"])
+        for options in ({"async": None}, {"async": "true"}, {"timeout": 2**64}, {"additionalContextLimit": True},
+                        {"commandWindows": None, "command_windows": None}, {"command_windows": 123}):
+            with self.subTest(options=options), self.assertRaises(ValueError):
+                lens_hooks.merge(json.dumps(existing(**options)).encode())
+
+    def test_existing_mcp_input_must_fit_codex_configuration(self):
+        def existing(value):
+            item = {"type": "mcp_tool", "server": "local", "tool": "check", "input": value}
+            return json.dumps({"hooks": {"PreToolUse": [{"hooks": [item]}]}}).encode()
+
+        raw = existing({"data": ["example", 19, {"flag": True}]})
+        self.assertEqual(json.loads(lens_hooks.merge(raw))["hooks"]["PreToolUse"],
+                         json.loads(raw)["hooks"]["PreToolUse"])
+        for value in (None, [], {"data": [None]}):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                lens_hooks.merge(existing(value))
 
     def test_shared_file_is_never_modified(self):
         other = self.root / "outside"

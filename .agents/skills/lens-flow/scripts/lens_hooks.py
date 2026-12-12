@@ -50,6 +50,37 @@ def invalid_number(_):
     raise ValueError("Invalid number in Codex hooks.")
 
 
+def toml_value(value):
+    # Codex translates MCP inputs from JSON into its TOML configuration.
+    if isinstance(value, dict):
+        return all(map(toml_value, value.values()))
+    if isinstance(value, list):
+        return all(map(toml_value, value))
+    if isinstance(value, int):
+        return -(2**63) <= value < 2**63
+    return value is not None
+
+
+def validate_handler(event, item):
+    require(isinstance(item, dict), f"Invalid {event} handler.")
+    kind = item.get("type")
+    require(kind in ("command", "mcp_tool"), f"Unrecognized {event} handler.")
+    fields = ("command",) if kind == "command" else ("server", "tool")
+    for field in fields:
+        require(isinstance(item.get(field), str) and item[field].strip(), f"Missing or invalid {event} {field}.")
+    if kind == "command":
+        require(isinstance(item.get("async", False), bool), f"Invalid {event} async option.")
+        require(not {"commandWindows", "command_windows"} <= item.keys(), f"Duplicate {event} Windows command.")
+        windows = item.get("commandWindows", item.get("command_windows"))
+        require(windows is None or isinstance(windows, str), f"Invalid {event} Windows command.")
+    elif "input" in item:
+        require(isinstance(item["input"], dict) and toml_value(item["input"]), f"Invalid {event} MCP input.")
+    require(item.get("statusMessage") is None or isinstance(item["statusMessage"], str), f"Invalid {event} status.")
+    for field in ("timeout", "additionalContextLimit"):
+        value = item.get(field)
+        require(value is None or (type(value) is int and 0 <= value < 2**64), f"Invalid {event} {field}.")
+
+
 def validate_groups(hooks):
     # One malformed handler can prevent Codex from loading every event in the file.
     require(isinstance(hooks, dict), "Expected a Codex hooks map.")
@@ -57,26 +88,17 @@ def validate_groups(hooks):
         require(isinstance(groups, list), f"Expected a list for {event}.")
         for group in groups:
             require(isinstance(group, dict) and isinstance(group.get("hooks"), list)
-                    and isinstance(group.get("matcher", ""), str), f"Invalid {event} group.")
+                    and (group.get("matcher") is None or isinstance(group["matcher"], str)), f"Invalid {event} group.")
             for item in group["hooks"]:
-                require(isinstance(item, dict), f"Invalid {event} handler.")
-                kind = item.get("type")
-                require(kind in ("command", "mcp_tool"), f"Unrecognized {event} handler.")
-                fields = ("command",) if kind == "command" else ("server", "tool")
-                for field in fields:
-                    require(isinstance(item.get(field), str) and item[field].strip(),
-                            f"Missing or invalid {event} {field}.")
-                require(isinstance(item.get("commandWindows", ""), str)
-                        and isinstance(item.get("statusMessage", ""), str)
-                        and type(item.get("timeout", 0)) is int and item.get("timeout", 0) >= 0,
-                        f"Invalid {event} handler options.")
+                validate_handler(event, item)
 
 
 def merge(raw):
     data = json.loads(raw.decode("utf-8-sig"), object_pairs_hook=unique_fields,
                       parse_constant=invalid_number) if raw is not None else {}
     require(isinstance(data, dict), "Expected a Codex hooks object.")
-    require("hooks" in data or data.keys() <= {"description", "$schema"}, "Expected a Codex hooks map.")
+    require(data.keys() <= {"description", "hooks"}, "Unexpected field in Codex hooks file.")
+    require(data.get("description") is None or isinstance(data["description"], str), "Invalid hook description.")
     hooks = data.setdefault("hooks", {})
     validate_groups(hooks)
     changed = False
