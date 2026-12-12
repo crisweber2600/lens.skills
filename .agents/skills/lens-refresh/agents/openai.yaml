@@ -1,0 +1,4 @@
+interface:
+  display_name: "Lens Refresh"
+  short_description: "Refresh a Home Repo wiki and check release evidence"
+  default_prompt: "Use $lens-refresh to refresh this Home Repo and flag decisions relevant to my product."

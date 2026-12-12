@@ -11,6 +11,7 @@ from behave import given, then, when
 ROOT = Path(__file__).resolve().parents[2]
 SKILL_DIR = ".agents/skills/lens-flow"
 SETUP_DIR = ".agents/skills/setup-lens"
+REFRESH_DIR = ".agents/skills/lens-refresh"
 INVENTORY = "methods/files.txt"
 
 
@@ -21,6 +22,7 @@ def package_sources(ctx):
     ctx.source = Path(tmp.name) / "source"
     ctx.skill = shutil.copytree(ROOT / SKILL_DIR, ctx.source / SKILL_DIR)
     setup = shutil.copytree(ROOT / SETUP_DIR, ctx.source / SETUP_DIR)
+    shutil.copytree(ROOT / REFRESH_DIR, ctx.source / REFRESH_DIR)
     (ctx.source / "tools").mkdir()
     shutil.copyfile(ROOT / "tools/package.py", ctx.source / "tools/package.py")
     (ctx.source / ".lens").mkdir()
@@ -38,12 +40,13 @@ def build_archive(ctx):
     )
 
 
-@then("the archive contains exactly the Lens Flow inventory and the two Setup Lens files")
+@then("the archive contains exactly the Lens Flow inventory and both companion skills")
 def archive_contents(ctx):
     assert ctx.build.returncode == 0, ctx.build.stdout + ctx.build.stderr
     entries = (ctx.skill / INVENTORY).read_text("utf-8").splitlines()
     expected = {f"{SKILL_DIR}/{name}" for name in [INVENTORY, *entries]}
     expected.update({f"{SETUP_DIR}/SKILL.md", f"{SETUP_DIR}/agents/openai.yaml"})
+    expected.update({f"{REFRESH_DIR}/SKILL.md", f"{REFRESH_DIR}/agents/openai.yaml"})
     with ZipFile(ctx.archive) as archive:
         names = archive.namelist()
     assert sorted(names) == sorted(expected), names
@@ -72,7 +75,7 @@ def remove_extracted_file(ctx, file):
 def setup_runtime_check(project):
     script = (
         "import sys; sys.path.insert(0, sys.argv[1]); "
-        "from bundle import check_setup_install; check_setup_install()"
+        "from bundle import check_package; check_package()"
     )
     return subprocess.run(
         [sys.executable, "-IB", "-c", script, f"{SKILL_DIR}/scripts"], cwd=project,

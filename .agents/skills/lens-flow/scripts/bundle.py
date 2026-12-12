@@ -7,9 +7,13 @@ MANIFEST = "methods/files.txt"
 PSTACK = "methods/pstack/poteto-mode/METHOD.md"
 SETUP_SKILL = SKILL.with_name("setup-lens")
 SETUP_FILES = ("SKILL.md", "agents/openai.yaml")
+REFRESH_SKILL = SKILL.with_name("lens-refresh")
+REFRESH_FILES = ("SKILL.md", "agents/openai.yaml")
 SETUP_HELPERS = ("scripts/inventory.py", "scripts/setup_lens.py", "scripts/registration.py")
 REQUIRED = (
     "SKILL.md", "scripts/bundle.py", "scripts/flow.py",
+    "scripts/proof.py", "scripts/refresh.py", "scripts/remotes.py", "scripts/wiki.py",
+    "scripts/wiki_git.py", "scripts/wiki_evidence.py", "references/proof.md", "references/wiki.md",
     "references/brainstorm.md", "references/decide.md", "references/build.md",
     "methods/bmad/brainstorming/METHOD.md", "methods/bmad/brainstorming/scripts/ideas.py",
     "methods/bmad/brainstorming/scripts/brain.py", "methods/bmad/brainstorming/scripts/frontmatter.py",
@@ -56,3 +60,10 @@ def check_setup_install():
     for name in SETUP_FILES:
         check_file(SETUP_SKILL, name)
     return flow_files, SETUP_FILES
+
+
+def check_package():
+    flow, setup = check_setup_install()
+    for name in REFRESH_FILES:
+        check_file(REFRESH_SKILL, name)
+    return {SKILL.name: flow, SETUP_SKILL.name: setup, REFRESH_SKILL.name: REFRESH_FILES}

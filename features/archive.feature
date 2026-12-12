@@ -4,7 +4,7 @@ Feature: The Lens archive installs independently of the host project
 
   Scenario: Install the archive in a project that requires an incompatible PyYAML
     When I build the Lens archive
-    Then the archive contains exactly the Lens Flow inventory and the two Setup Lens files
+    Then the archive contains exactly the Lens Flow inventory and both companion skills
     And the extracted setup installation passes its runtime bundle check
     And the extracted skill lists the local Grill with Docs methods without changing the host environment
 
@@ -35,3 +35,9 @@ Feature: The Lens archive installs independently of the host project
       | lens-flow/scripts/setup_lens.py        |
       | lens-flow/scripts/inventory.py         |
       | lens-flow/scripts/registration.py      |
+      | lens-refresh/SKILL.md                  |
+      | lens-refresh/agents/openai.yaml        |
+      | lens-flow/scripts/remotes.py           |
+      | lens-flow/scripts/proof.py             |
+      | lens-flow/scripts/wiki.py              |
+      | lens-flow/scripts/refresh.py           |

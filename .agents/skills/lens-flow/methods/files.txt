@@ -45,9 +45,17 @@ methods/SOURCES.md
 references/brainstorm.md
 references/build.md
 references/decide.md
+references/proof.md
+references/wiki.md
 scripts/bundle.py
 scripts/flow.py
 scripts/inventory.py
+scripts/proof.py
+scripts/refresh.py
 scripts/registration.py
+scripts/remotes.py
 scripts/setup_lens.py
+scripts/wiki.py
+scripts/wiki_evidence.py
+scripts/wiki_git.py
 SKILL.md

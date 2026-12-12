@@ -12,13 +12,13 @@ if not validator.is_file() or validator.resolve() != validator:
     raise SystemExit("Missing or linked Lens file: lens-flow/scripts/bundle.py")
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(validator.parent))
-from bundle import check_setup_install
+from bundle import check_package
 
-flow_files, setup_files = check_setup_install()
+contents = check_package()
 archive = root / "dist/lens-flow.zip"
 archive.parent.mkdir(exist_ok=True)
 with ZipFile(archive, "w", compression=ZIP_DEFLATED) as package:
-    for skill, files in (("lens-flow", flow_files), ("setup-lens", setup_files)):
+    for skill, files in contents.items():
         for name in files:
             package.write(skills / skill / name, f".agents/skills/{skill}/{name}")
-print(f"{archive} ({len(flow_files) + len(setup_files)} files)")
+print(f"{archive} ({sum(map(len, contents.values()))} files)")
