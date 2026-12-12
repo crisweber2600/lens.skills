@@ -192,7 +192,7 @@ class WikiTest(unittest.TestCase):
         ledger = self.home / "wiki/releases.json"
         checkpoint = ledger.read_bytes()
         self.evidence_path.unlink()
-        summary = self.refresh("--product", "Alpha")
+        summary = self.refresh("--product", "Alpha", status=2)
         self.assertIn("**Rolled back**", page.read_text(encoding="utf-8"))
         self.assertIn("missing, stale or conflicting", page.read_text(encoding="utf-8"))
         self.assertEqual(checkpoint, ledger.read_bytes())
@@ -273,6 +273,71 @@ class WikiTest(unittest.TestCase):
         result = self.refresh()
         self.assertIn("wiki/releases.json", result["changed"])
         self.assertIn(f"production revision ` {second} `", page.read_text(encoding="utf-8"))
+
+    def test_missing_intent_and_malformed_deployments(self):
+        revision = self.commit("initial", {"src/main.py": "print('initial')"})
+        self.register(["Alpha", "Beta"])
+        verified = [self.scoped(revision=revision, behavior="Process purchases")]
+        original = self.scoped(intent="Refunds are approved", approved=True)
+        self.evidence(verification=verified, rules=[original])
+        self.refresh()
+        page = self.product_page()
+        checkpoint = self.home / "wiki/approved-intent.json"
+        previous = checkpoint.read_bytes()
+        self.evidence_path.unlink()
+        first = self.refresh("--product", "Alpha", status=2)
+        self.assertIn("Reviewed evidence is missing", first["warnings"][0])
+        self.assertIn("Refunds are approved", page.read_text(encoding="utf-8"))
+        self.assertIn("last approved intent", page.read_text(encoding="utf-8"))
+        self.assertNotIn("Refunds are approved", self.product_page("Beta").read_text(encoding="utf-8"))
+        self.assertEqual(previous, checkpoint.read_bytes())
+
+        self.evidence_path.write_text("{", encoding="utf-8")
+        self.refresh("--product", "Alpha", status=2)
+        self.assertIn("Refunds are approved", page.read_text(encoding="utf-8"))
+        self.assertEqual(previous, checkpoint.read_bytes())
+
+        self.evidence(verification=verified, rules={}, deployments={"unexpected": True})
+        result = self.refresh("--product", "Alpha", status=2)
+        self.assertIn("Production status unknown", page.read_text(encoding="utf-8"))
+        self.assertNotIn("Awaiting release", page.read_text(encoding="utf-8"))
+        self.assertIn("Refunds are approved", page.read_text(encoding="utf-8"))
+        self.assertTrue(any("Reconcile" in row["message"] for row in result["findings"]))
+
+        approved = self.scoped(intent="Refunds require review", approved=True)
+        self.evidence(verification=verified, rules=[approved])
+        self.refresh("--product", "Alpha")
+        self.assertNotIn("Refunds are approved", page.read_text(encoding="utf-8"))
+        self.assertIn("Refunds require review", page.read_text(encoding="utf-8"))
+        self.evidence(verification=verified, rules=[])
+        self.refresh("--product", "Alpha")
+        self.assertNotIn("Approved intent", page.read_text(encoding="utf-8"))
+
+    def test_contradicted_checkpoint_blocks_new_events_until_reconciled(self):
+        first = self.commit("first", {"src/main.py": "print('first')"})
+        second = self.commit("second", {"src/main.py": "print('second')"})
+        self.register(["Alpha"])
+        verified = [self.scoped(revision=first, behavior="First billing version"),
+                    self.scoped(revision=second, behavior="Second billing version")]
+        deployed = self.event(second, 1)
+        self.evidence(verification=verified, deployments=[deployed])
+        self.refresh()
+        checkpoint = self.home / "wiki/releases.json"
+        previous = checkpoint.read_bytes()
+        rollback = self.event(second, 2, action="rollback", restored_revision=first)
+        self.evidence(verification=verified, deployments=[self.event(first, 1), rollback])
+        for _ in range(2):
+            self.refresh()
+            published = self.product_page().read_text(encoding="utf-8")
+            self.assertIn(f"production revision ` {second} `", published)
+            self.assertIn("missing, stale or conflicting", published)
+            self.assertNotIn("**Rolled back**", published)
+            self.assertEqual(previous, checkpoint.read_bytes())
+
+        self.evidence(verification=verified, deployments=[deployed, rollback])
+        self.refresh()
+        self.assertIn("**Rolled back**", self.product_page().read_text(encoding="utf-8"))
+
 
 
 if __name__ == "__main__":

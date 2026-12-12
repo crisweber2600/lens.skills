@@ -98,6 +98,8 @@ def resolve_release(checkout, verified, rows, previous, invalid=False):
     for row in rows:
         if row["environment"] == "production":
             events.setdefault(row["sequence"], []).append(row)
+    if previous and previous["sequence"] in events and events[previous["sequence"]] != [previous]:
+        return previous, True
     latest = previous
     uncertain = bool(previous and (
         events.get(previous["sequence"]) != [previous] or previous["revision"] not in verified

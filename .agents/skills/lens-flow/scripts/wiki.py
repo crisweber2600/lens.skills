@@ -9,7 +9,7 @@ from pathlib import Path
 
 from inventory import _folder
 from registration import digest, encode, local, read_map, unique_fields
-from wiki_evidence import KEY, evidence, resolve_release, valid_event
+from wiki_evidence import KEY, evidence, resolve_release, string, valid_event
 from wiki_git import Checkout, discover_checkout, source_groups
 
 
@@ -54,15 +54,19 @@ def _json(raw):
     return json.loads(raw, object_pairs_hook=unique_fields)
 
 
-def _read_ledger(raw):
+def _checkpoint_data(raw, field):
     if raw is None:
-        return {}
+        return []
     document = _json(raw)
-    data = document["events"]
-    if document["version"] != 1 or document["sha256"] != digest(encode(data)):
-        raise ValueError("The wiki release history was edited.")
+    data = document[field]
+    if not isinstance(data, list) or document["version"] != 1 or document["sha256"] != digest(encode(data)):
+        raise ValueError("The wiki checkpoint was edited.")
+    return data
+
+
+def _read_ledger(raw):
     ledger = {}
-    for event in data:
+    for event in _checkpoint_data(raw, "events"):
         key = tuple(event[field] for field in ("product", "repository", "feature"))
         if (
             not all(isinstance(part, str) and KEY.fullmatch(part) for part in key)
@@ -75,12 +79,63 @@ def _read_ledger(raw):
     return ledger
 
 
+def _checkpoint_bytes(field, rows):
+    return encode({"version": 1, "sha256": digest(encode(rows)), field: rows})
+
+
 def _ledger_bytes(ledger):
     data = [
         {"product": product, "repository": repository, "feature": feature, **row}
         for (product, repository, feature), row in sorted(ledger.items())
     ]
-    return encode({"version": 1, "sha256": digest(encode(data)), "events": data})
+    return _checkpoint_bytes("events", data)
+
+
+def _read_intent(raw):
+    result = {}
+    for row in _checkpoint_data(raw, "rules"):
+        scope = tuple(row[field] for field in ("product", "repository", "feature"))
+        if not all(isinstance(part, str) and KEY.fullmatch(part) for part in scope):
+            raise ValueError("The approved intent scope is invalid.")
+        if not all(string(row.get(field)) for field in ("intent", "source")):
+            raise ValueError("The approved intent is invalid.")
+        result.setdefault(scope, []).append({"intent": row["intent"], "source": row["source"]})
+    return result
+
+
+def _intent_bytes(checkpoint):
+    return _checkpoint_bytes("rules", [
+        {"product": product, "repository": repository, "feature": feature, **row}
+        for (product, repository, feature), rules in sorted(checkpoint.items())
+        for row in sorted(rules, key=lambda rule: (rule["intent"], rule["source"]))
+    ])
+
+
+def _retain_intent(data, key, members, features, intent):
+    previous = [scope for scope in intent if scope[0] == key and scope[1] in members]
+    supplied = data.get("rules")
+    source_readable = isinstance(supplied, list) and all(isinstance(row, dict) for row in supplied)
+    if source_readable:
+        for row in supplied:
+            if row.get("product") != key or row.get("approved") is not True:
+                continue
+            feature, repo = row.get("feature"), row.get("repository")
+            if not (isinstance(repo, str) and repo in members and isinstance(feature, str)
+                    and KEY.fullmatch(feature) and string(row.get("intent")) and string(row.get("source"))):
+                source_readable = False
+                break
+    if source_readable:
+        for scope in previous:
+            del intent[scope]
+        for (repo, feature), rows in features.items():
+            if rows.get("rules"):
+                intent[key, repo, feature] = rows["rules"]
+        return
+    for scope in previous:
+        _, repo, feature = scope
+        rows = features.setdefault((repo, feature), {})
+        rows["rules"] = intent[scope]
+        rows["uncertain_intent"] = True
 
 
 def _write(home, relative, payload, changed, warn, *, ledger=False, before=None):
@@ -244,6 +299,10 @@ def _feature(lines, key, rows, checkout, ledger, finding):
         finding("discrepancy", message)
 
     _notes(lines, "Approved intent", rows.get("rules"), "intent")
+    if rows.get("uncertain_intent"):
+        message = f"{name} is showing the last approved intent. Review the missing or unreadable rules evidence."
+        lines.extend(("", _plain(message)))
+        finding("discrepancy", message)
     _notes(lines, "Observed product usage", rows.get("usage"), "description")
     _notes(lines, "Plans", rows.get("plans"), "description")
     prs = rows.get("pull_requests", [])
@@ -290,13 +349,20 @@ def refresh(home: Path, *, product: str | None = None) -> dict:
     except (OSError, ValueError, RuntimeError, KeyError, TypeError):
         raise ValueError("Cannot read the wiki release history. Preserve it and resolve the conflict.") from None
     try:
+        prior_intent = _read(wiki / "approved-intent.json")
+        intent = _read_intent(prior_intent)
+    except (OSError, ValueError, RuntimeError, KeyError, TypeError):
+        raise ValueError("Cannot read the wiki approved intent. Preserve it and resolve the conflict.") from None
+    try:
         raw = _read(home / "lens-evidence.json")
         input_data = _json(raw) if raw is not None else {"version": 1}
         if not isinstance(input_data, dict) or input_data.get("version") != 1:
             raise ValueError
+        if raw is None and any(key in selected and repo in repositories for key, repo, _ in (*ledger, *intent)):
+            warn("Reviewed evidence is missing. Restore lens-evidence.json and reconcile its records.")
     except (OSError, ValueError, RuntimeError):
         warn("Reviewed evidence is unreadable. Check lens-evidence.json.")
-        input_data = {}
+        input_data = {"deployments": None}
 
     checkouts = _checkouts(repositories, _bindings(home, warn) if repositories else {}, warn)
     product_pages = {}
@@ -308,6 +374,10 @@ def refresh(home: Path, *, product: str | None = None) -> dict:
         for p, repo, feature in ledger:
             if p == key and repo in members:
                 features.setdefault((repo, feature), {})
+        _retain_intent(input_data, key, members, features, intent)
+        if not isinstance(input_data.get("deployments", []), list):
+            for rows in features.values():
+                rows["invalid_deployment"] = True
 
         def finding(kind, message):
             record = {"product": key, "kind": kind, "message": " ".join(message.split())}
@@ -337,6 +407,13 @@ def refresh(home: Path, *, product: str | None = None) -> dict:
     if ledger and (prior is None or new_ledger != prior.replace(b"\r\n", b"\n")):
         _write(home, "wiki/releases.json", new_ledger, changed, warn, ledger=True, before=prior)
         if "wiki/releases.json" not in changed:
+            return {"changed": changed, "findings": findings, "warnings": warnings}
+    new_intent = _intent_bytes(intent)
+    if (intent or prior_intent is not None) and (
+        prior_intent is None or new_intent != prior_intent.replace(b"\r\n", b"\n")
+    ):
+        _write(home, "wiki/approved-intent.json", new_intent, changed, warn, ledger=True, before=prior_intent)
+        if "wiki/approved-intent.json" not in changed:
             return {"changed": changed, "findings": findings, "warnings": warnings}
     for identifier, checkout in sorted(checkouts.items()):
         page = _repository_page(repositories[identifier], checkout)

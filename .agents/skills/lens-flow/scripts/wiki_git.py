@@ -29,7 +29,7 @@ def discover_checkout(path, identity):
         # Scanned linked worktrees can share Git storage outside their parent.
         pass
     else:
-        if actual["repository"] == identity:
+        if identity in (actual["repository"], actual.get("legacy", {}).get("repository")):
             return checkout
         raise ValueError("The local checkout no longer matches its registered identity.")
     for anchor in checkout.parents:
@@ -37,7 +37,7 @@ def discover_checkout(path, identity):
             actual = inspect_checkout(anchor, checkout.relative_to(anchor).as_posix())
         except ValueError:
             continue
-        if actual["repository"] == identity:
+        if identity in (actual["repository"], actual.get("legacy", {}).get("repository")):
             return checkout
         break
     raise ValueError("The local checkout no longer matches its registered identity.")
