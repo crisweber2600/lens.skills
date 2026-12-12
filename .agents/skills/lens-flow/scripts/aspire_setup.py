@@ -12,9 +12,9 @@ from zipfile import BadZipFile, ZipFile
 
 SKILLS = (
     "aspire", "aspire-init", "aspire-orchestration", "aspire-monitoring",
-    "aspire-deployment",
+    "aspire-deployment", "aspireify",
 )
-OPTIONAL_SKILLS = ("aspire-project-v2-migration", "aspireify", "aspire-terminals")
+OPTIONAL_SKILLS = ("aspire-project-v2-migration", "aspire-terminals")
 SKILL_DIR = Path(".agents", "skills")
 ASPIRE_NAME = "aspire.exe" if os.name == "nt" else "aspire"
 # The official Aspire 17 marketplace source, pinned for a repeatable installation.
@@ -192,7 +192,7 @@ def _agent_init(cli, folder, excluded):
         # Legacy Aspire's Standard destination also writes to the OS user profile.
         # Its GitHub skill location is explicitly workspace-only.
         _check(_command([*command, "--workspace-root", workspace, "--non-interactive",
-                         "--skill-locations", "github", "--skills", ",".join((*SKILLS, "aspireify"))], workspace, env),
+                         "--skill-locations", "github", "--skills", ",".join(SKILLS)], workspace, env),
                "Aspire agent init")
         return workspace / ".github/skills", "Aspire agent init staged the workflow skills."
     if {"--agents", "--scope", "--skills", "--non-interactive"} <= flags:
@@ -217,34 +217,54 @@ def _real_directory(path):
 
 
 def _complete_skill(path):
-    if not path.is_dir() or _is_link(path):
-        return False
-    skill_file = path / "SKILL.md"
-    if not skill_file.is_file() or _is_link(skill_file):
-        return False
-    text = skill_file.read_text("utf-8-sig")
-    if not text.strip():
-        return False
-    # An interrupted copy may have the entry point but none of its local references.
-    for name in re.findall(r"\]\((?:\./)?((?:references|scripts|assets)/[\w./-]+)(?:#[^)]*)?\)", text):
-        asset = path
-        for part in name.split("/"):
-            if part in ("", ".", ".."):
-                return False
-            asset = asset / part
-            if not asset.exists() or _is_link(asset):
-                return False
-        if not asset.is_file() or asset.stat().st_size == 0:
+    try:
+        if _is_link(path) or not path.is_dir():
             return False
+        skill_file = path / "SKILL.md"
+        if _is_link(skill_file) or not skill_file.is_file():
+            return False
+        text = skill_file.read_text("utf-8-sig")
+        if not text.strip():
+            return False
+        # An interrupted copy may have the entry point but none of its local references.
+        for destination in re.findall(r"\]\(\s*(<[^>\r\n]+>|[^\s)]+)", text):
+            name = destination.strip("<>").partition("#")[0].removeprefix("./")
+            if not name.startswith(("references/", "scripts/", "assets/")):
+                continue
+            asset = path
+            for part in name.split("/"):
+                if not re.fullmatch(r"[\w. -]+", part) or part.endswith((".", " ")):
+                    return False
+                asset = asset / part
+                if _is_link(asset):
+                    return False
+            if not asset.is_file() or asset.stat().st_size == 0:
+                return False
+    except (OSError, UnicodeDecodeError):
+        return False
     return True
+
+
+def aspireify_available(home):
+    """Check only the Home Repo's Aspireify skill, even when offline."""
+    home = Path(home)
+    try:
+        for parent in (home, home / SKILL_DIR.parent, home / SKILL_DIR):
+            if _is_link(parent) or not parent.is_dir():
+                return False
+        return _complete_skill(home / SKILL_DIR / "aspireify")
+    except OSError:
+        return False
 
 
 def _publish(home, source, added, preserved):
     candidates = sorted(source.iterdir()) if source.is_dir() and not _is_link(source) else []
     skills = [skill for skill in candidates if skill.name in {*SKILLS, *OPTIONAL_SKILLS} and
               _complete_skill(skill)]
-    if not set(SKILLS).issubset(skill.name for skill in skills):
-        raise RuntimeError("Aspire setup did not produce the expected workflow skills.")
+    missing = set(SKILLS).difference(skill.name for skill in skills)
+    if missing:
+        raise RuntimeError("Aspire setup did not produce the expected workflow skills. "
+                           f"Check {', '.join(sorted(missing))} for missing or incomplete files.")
     for skill in skills:
         if any(_is_link(asset) for asset in skill.rglob("*")):
             raise RuntimeError(f"The staged Aspire skill contains a link at {skill.name}.")
