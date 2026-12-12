@@ -21,6 +21,7 @@ Feature: A copied Lens skill keeps methods and sessions local
       | methods/pstack/technical-writing/METHOD.md  |
       | scripts/aspire_catalog.py                   |
       | scripts/aspire_setup.py                     |
+      | scripts/lens_hooks.py                       |
       | scripts/polyglot.py                         |
       | references/aspire-integrations.md           |
 

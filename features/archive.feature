@@ -33,6 +33,7 @@ Feature: The Lens archive installs independently of the host project
       | setup-lens/SKILL.md                    |
       | setup-lens/agents/openai.yaml          |
       | lens-flow/scripts/setup_lens.py        |
+      | lens-flow/scripts/lens_hooks.py        |
       | lens-flow/scripts/inventory.py         |
       | lens-flow/scripts/registration.py      |
       | lens-refresh/SKILL.md                  |

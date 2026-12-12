@@ -283,7 +283,9 @@ class Lifecycle(unittest.TestCase):
         for path in files:
             self.assertNotIn(private.encode(), path.read_bytes())
             self.assertNotIn(b"Source convention to review", path.read_bytes())
-        self.assertFalse((self.home / "AGENTS.md").exists())
+        guidance = (self.home / "AGENTS.md").read_text(encoding="utf-8")
+        self.assertIn(".agents/skills/lens-flow/SKILL.md", guidance)
+        self.assertNotIn("Source convention to review", guidance)
         self.assertEqual("", self.git(self.repo, "status", "--short"))
         self.assertEqual("", self.git(self.home, "ls-files", "--", ".lens"))
 

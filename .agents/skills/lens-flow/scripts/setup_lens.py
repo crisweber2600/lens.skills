@@ -105,7 +105,11 @@ def response(draft):
 
 
 def run(args):
+    from lens_hooks import project_hooks
+
     home = Path.cwd().resolve()
+    if args.action == "hooks-verify":
+        return {"hooks": project_hooks(home)}
     if args.action == "aspire-search":
         from aspire_catalog import search
 
@@ -120,6 +124,8 @@ def run(args):
 
         return aspire_setup.run(home)
     with locked(home, args.topic):
+        if args.action == "hooks-install":
+            return {"hooks": project_hooks(home, install=True)}
         manager = Registration(home, args.topic)
         if args.action == "document":
             records = read_json(args.records)
@@ -153,7 +159,10 @@ def run(args):
             return result
         if args.action.startswith("workflow-"):
             settings = read_json(args.settings) if args.action == "workflow-propose" else None
-            return setup_workflow(manager, args.action, settings, getattr(args, "revision", None))
+            result = setup_workflow(manager, args.action, settings, getattr(args, "revision", None))
+            if args.action in ("workflow-approve", "workflow-resume", "workflow-verify"):
+                result["hooks"] = project_hooks(home, install=args.action != "workflow-verify")
+            return result
         if args.action in ("scan", "sources", "empty"):
             if manager.state.exists():
                 require(manager.load()["status"] != "saving", "Resume the interrupted save first.")
@@ -195,6 +204,8 @@ def run(args):
                 require(draft["status"] == "saved", "No completed approval. Check the current draft.")
                 manager.verify(draft)
         result = response(draft)
+        if args.action in ("approve", "resume", "verify") and draft["status"] == "saved":
+            result["hooks"] = project_hooks(home, install=args.action != "verify")
     if args.action in ("approve", "resume", "verify") and draft["status"] == "saved":
         after_setup(home, result)
         hosts = result["wiki"].get("apphosts", {})
@@ -214,6 +225,8 @@ def main():
     actions = parser.add_subparsers(dest="action", required=True)
     actions.add_parser("scan").add_argument("folder")
     actions.add_parser("sources").add_argument("sources", help="JSON object, or - for standard input")
+    actions.add_parser("hooks-install", help="Install local Lens guidance and Codex hooks without granting trust.")
+    actions.add_parser("hooks-verify", help="Inspect Lens project guidance and hook definitions without writing.")
     actions.add_parser("document").add_argument("records", help="Cited source review(s), or - for standard input")
     actions.add_parser("apphost-candidates").add_argument(
         "--product", help="Scope discovery and the Aspireify handoff to this product name or ID.")
