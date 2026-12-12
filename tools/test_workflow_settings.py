@@ -167,6 +167,20 @@ class WorkflowSettingsTest(unittest.TestCase):
         self.register_fixture({"id1": "New Store"}, revision="ghi")
         self.assertIn("Unknown workflow product", self.deliver("New Store", code=1))
 
+    def test_saved_workflow_verifies_with_unrelated_registration_changes(self):
+        for key, changed in (("Store", {"id3": "Store"}), ("id1", {"id1": "Renamed Store"})):
+            with self.subTest(override=key):
+                topic = ("--topic", key.lower())
+                self.register_fixture({"id1": "Store"})
+                choices = {"version": 1, "products": {key: {"docs": {"context": "GLOSSARY.md"}}}}
+                draft = self.propose(choices, *topic)
+                self.command(*topic, "workflow-approve", draft["revision"])
+                self.register_fixture({"id1": "Store", "id2": "Payments"}, revision="def")
+                self.assertEqual(self.command(*topic, "workflow-verify")["settings"], choices)
+                self.register_fixture(changed, revision="ghi")
+                self.assertIn("product identity changed", self.command(*topic, "workflow-verify", code=1))
+                self.settings.unlink()
+
     def test_interrupted_publication_resumes_only_the_approved_write(self):
         for timing in ("before", "after"):
             with self.subTest(timing=timing):
