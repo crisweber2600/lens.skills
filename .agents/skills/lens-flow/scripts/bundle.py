@@ -13,7 +13,7 @@ SETUP_HELPERS = ("scripts/inventory.py", "scripts/setup_lens.py", "scripts/regis
 REQUIRED = (
     "SKILL.md", "scripts/bundle.py", "scripts/flow.py",
     "scripts/journey.py", "scripts/continuity.py", "scripts/workflow_settings.py",
-    "scripts/tickets.py",
+    "scripts/tickets.py", "references/tickets.md",
     "scripts/proof.py", "scripts/refresh.py", "scripts/remotes.py", "scripts/wiki.py",
     "scripts/wiki_git.py", "scripts/wiki_evidence.py", "references/proof.md", "references/wiki.md",
     "references/brainstorm.md", "references/decide.md", "references/build.md", "references/journey.md",

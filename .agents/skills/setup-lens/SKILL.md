@@ -42,7 +42,7 @@ Use `{"version":1}` as the root shape. Optional `defaults` apply across the Home
 
 | Field | Values |
 | --- | --- |
-| `tracker` | `kind` is `local`, `github`, `gitlab`, `linear` or `custom`. Supply the destination for external trackers, such as a GitHub owner/repository, GitLab namespace/project, Linear workspace and team, or the custom queue identifier. A URL destination uses HTTPS without credentials, query or fragment. For local work the default location is the current topic, or supply a project-relative destination. Optional `guidance` names a project-relative tracker procedure. |
+| `tracker` | `kind` is `local`, `github`, `gitlab`, `linear` or `custom`. For external tracking supply a GitHub owner/repository, GitLab namespace/project, Linear `workspace/TEAM` or team key, or a custom queue name or HTTPS issue base. See [supported reference formats](../lens-flow/references/tickets.md#track-locally-or-in-the-selected-system). Keep URLs free of credentials, query or fragment. Local work stays in the current topic. An optional project-relative destination identifies a separate local queue for sharing. Optional `guidance` names a project-relative tracker procedure. |
 | `triage` | Existing label values keyed by `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human` or `wontfix`. Omit roles that have no agreed mapping. |
 | `docs` | Optional `context` and `decisions` give project-relative locations using forward slashes. Preserve the project's established names. |
 | `pstack` | Optional `models` maps roles to host-supported choices and `effort` records the default. See the bundled method for ordered panels and per-model effort. |

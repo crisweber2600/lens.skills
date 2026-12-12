@@ -4,6 +4,8 @@ Run these commands from the target project root with the local Lens Flow helper.
 
 ## Record the real result
 
+For a journey use [the ticket board](tickets.md#deliver-one-ready-ticket) to select ready work. Attest the assigned examples before seeking independent ticket acceptance. For a multi-ticket journey, record each acceptance in dependency order. Rerunning a prerequisite check reopens dependent evidence. Run all cases against the integrated revision before final review. `finish` and `report` check the current multi-ticket acceptances as well as the journey evidence.
+
 For a scoped journey insert `--journey <id>` immediately after `<topic>` in **every** command below. For example, use `flow check <topic> --journey <id> --source <file> success -- <command>` and `flow attest <topic> --journey <id> success evidence/observation.json`. Use `repo:<repo-id>:relative/path` to watch a registered checkout. These commands run from the Home Repo. Run the trusted driver in the correct checkout and observe the real downstream state.
 
 Run a trusted assertion command for every case with `flow check <topic> --source <file> <case> -- <command> <args>`. Watch the relevant implementation, scripts and assertions by repeating `--source`. Drive the actual entry point and reopen the resulting state in a fresh reader. An expected rejection should assert the exact failure and that the protected state stayed unchanged.

@@ -1,4 +1,4 @@
 interface:
   display_name: "Setup Lens"
-  short_description: "Choose local repositories for a Lens Home Repo"
-  default_prompt: "Use $setup-lens to group local repositories by product and let me review the selection."
+  short_description: "Set up repositories, issue tracking and PStack"
+  default_prompt: "Use $setup-lens to set up my Home Repo, review repository groups, then configure Matt Pocock's methods and PStack for my projects."

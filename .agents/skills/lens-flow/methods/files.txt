@@ -51,6 +51,7 @@ references/build.md
 references/decide.md
 references/journey.md
 references/proof.md
+references/tickets.md
 references/wiki.md
 scripts/bundle.py
 scripts/continuity.py

@@ -4,6 +4,8 @@ Use this method inside the current Lens session. Lens controls the scope, stoppi
 
 ## Start with the reviewed outcome
 
+For a journey, use [Lens dispatch](../../../references/tickets.md#deliver-one-ready-ticket) and the reviewed story and ticket. Follow [Setup PStack](../setup-pstack/METHOD.md) to apply the resolved product model and effort settings within host and project instructions. Resolve conflicts before delegation. Keep blocked and unapproved work out of the assignment. Return the actual observations and review findings to Lens for ticket acceptance before dispatching dependent work.
+
 Read the actual brief, decisions, exclusions and examples. Check the target root, revision and pending changes before editing. Preserve the user's work. If an observation changes an agreed outcome, return that decision to Lens for review before building on it.
 
 Follow the reviewed [checks for this deliverable](../../../references/build.md#checks-for-this-deliverable), including scoped exceptions and replacement evidence. If a default seems irrelevant, explain why and recommend an alternative to the user through Lens before omitting it. A required check that fails is still a failure.
