@@ -43,35 +43,45 @@ class WorkflowSettingsTest(unittest.TestCase):
     def propose(self, settings, *options, code=0):
         return self.command(*options, "workflow-propose", "-", data=json.dumps(settings), code=code)
 
-    def deliver(self, product=None):
+    def register_fixture(self, products, revision="abc"):
+        (self.root / "lens-repositories.json").write_text(json.dumps({
+            "version": 1, "revision": revision, "products": products, "repositories": [],
+        }), encoding="utf-8")
+
+    def deliver(self, product=None, code=0):
         process = subprocess.run(
             [sys.executable, "-B", "-c",
              "import json, sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]); "
              "from workflow_settings import for_delivery; "
              "print(json.dumps(for_delivery(Path.cwd(), json.loads(sys.argv[2]))))",
              str(SCRIPTS), json.dumps(product)],
-            cwd=self.root, check=True, capture_output=True, encoding="utf-8")
-        return json.loads(process.stdout)
+            cwd=self.root, capture_output=True, encoding="utf-8")
+        self.assertEqual(process.returncode, code, process.stderr)
+        return process.stderr if code else json.loads(process.stdout)
 
     def test_registration_and_configuration_approve_independently(self):
         self.assertEqual(self.command("workflow-show")["status"], "unconfigured")
         registration = self.command("empty")
-        workflow = {"version": 1, "defaults": {
+        defaults = {"version": 1, "defaults": {
             "tracker": {"kind": "github", "destination": "team/repo"},
             "triage": {"needs-triage": "Inbox"},
             "docs": {"context": "GLOSSARY.md", "decisions": "docs/adr"},
             "pstack": {"models": {"feature, refactoring": "inherit-parent",
                                   "arena runners": ["inherit-parent", "auto @medium"]},
                        "effort": "session"},
-        }, "products": {"Store": {"tracker": {"kind": "linear", "destination": "ENG"},
-                                   "pstack": {"models": {"feature": "auto @high"}}}}}
-        draft = self.propose(workflow)
+        }}
+        draft = self.propose(defaults)
         self.assertEqual(self.command("workflow-show"), draft)
-        self.assertEqual(self.propose(workflow), draft)
+        self.assertEqual(self.propose(defaults), draft)
         self.command("approve", registration["revision"])
         self.command("verify")
         self.assertFalse(self.settings.exists())
         self.assertEqual(self.deliver()["tracker"], {"kind": "local"})
+        self.assertEqual(self.command("workflow-show"), draft)
+        self.register_fixture({"id1": "Store"})
+        workflow = defaults | {"products": {"Store": {"tracker": {"kind": "linear", "destination": "ENG"},
+                                                       "pstack": {"models": {"feature": "auto @high"}}}}}
+        draft = self.propose(workflow)
         self.command("workflow-approve", draft["revision"])
         self.assertEqual(self.command("workflow-verify")["settings"], workflow)
         self.assertEqual(self.command("workflow-show")["status"], "configured")
@@ -105,7 +115,13 @@ class WorkflowSettingsTest(unittest.TestCase):
             {"kind": "github", "destination": "https://token@github.com/team/repo"},
             {"kind": "gitlab", "destination": "https://gitlab.example/team/repo?token=abc"},
             {"kind": "linear"},
+            {"kind": "linear", "destination": "C:/private/queue"},
+            {"kind": "custom", "destination": "/private/queue"},
+            {"kind": "custom", "destination": "C:/private/queue"},
             {"kind": "local", "destination": "../shared"},
+            {"kind": "local", "destination": ".lens/another-topic"},
+            {"kind": "local", "destination": ".GiT/hooks"},
+            {"kind": "local", "destination": "docs/NUL.txt"},
             {"kind": "custom", "destination": "https://queue.example", "guidance": "C:/docs"},
         ):
             with self.subTest(kind=tracker["kind"]):
@@ -114,14 +130,42 @@ class WorkflowSettingsTest(unittest.TestCase):
                 self.assertFalse(self.settings.exists())
 
     def test_product_override_resolves_map_name_and_id(self):
-        (self.root / "lens-repositories.json").write_text(json.dumps({
-            "version": 1, "revision": "abc", "products": {"id1": "Store"}, "repositories": [],
-        }), encoding="utf-8")
+        self.register_fixture({"id1": "Store"})
         draft = self.propose({"version": 1, "products": {
             "Store": {"tracker": {"kind": "local", "destination": ".scratch"}},
         }})
         self.command("workflow-approve", draft["revision"])
         self.assertEqual(self.deliver("id1")["tracker"]["destination"], ".scratch")
+
+    def test_all_product_routes_must_resolve_unambiguously(self):
+        choices = {"version": 1, "products": {"Store": {"tracker": {"kind": "local", "destination": ".scratch"}}}}
+        self.assertIn("Unknown workflow product", self.propose(choices, code=1))
+        self.register_fixture({"id1": "Store", "id2": "Payments"})
+        for bad_key, message in (("Stroe", "Unknown workflow product"), ("id1", "Multiple workflow overrides")):
+            with self.subTest(key=bad_key):
+                invalid = choices | {"products": choices["products"] | {bad_key: {}}}
+                self.assertIn(message, self.propose(invalid, code=1))
+                self.settings.write_text(json.dumps(invalid), encoding="utf-8")
+                self.assertIn(message, self.command("workflow-verify", code=1))
+                self.assertIn(message, self.deliver("Payments", code=1))
+                self.settings.unlink()
+        self.register_fixture({"id1": "Store", "store": "Payments"})
+        self.assertIn("Ambiguous workflow product", self.propose(choices, code=1))
+
+    def test_same_routes_require_fresh_approval_when_map_changes(self):
+        choices = {"version": 1, "products": {"Store": {"tracker": {"kind": "local", "destination": ".scratch"}}}}
+        self.register_fixture({"id1": "Store"})
+        initial = self.propose(choices)
+        self.register_fixture({"id1": "Store"}, revision="def")
+        self.assertEqual(self.command("workflow-show")["status"], "changed")
+        self.assertIn("registration map changed", self.command("workflow-approve", initial["revision"], code=1))
+        self.assertFalse(self.settings.exists())
+        fresh = self.propose(choices)
+        self.assertNotEqual(fresh["revision"], initial["revision"])
+        self.command("workflow-approve", fresh["revision"])
+        self.command("workflow-verify")
+        self.register_fixture({"id1": "New Store"}, revision="ghi")
+        self.assertIn("Unknown workflow product", self.deliver("New Store", code=1))
 
     def test_interrupted_publication_resumes_only_the_approved_write(self):
         for timing in ("before", "after"):

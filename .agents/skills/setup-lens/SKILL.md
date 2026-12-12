@@ -38,7 +38,7 @@ Continue in the same conversation and topic. Run `workflow-show` to check the cu
 - On explicit approval, run `workflow-approve REVISION`, then `workflow-verify` in a new process. Compare the settings with the reviewed proposal before confirming. If a previously approved save was interrupted, run `workflow-resume` followed by `workflow-verify`.
 - If `lens-workflow.json` already exists, read and use it. Setup preserves an existing file. A change to an existing configuration is a separate project edit with its own reviewed diff. When the user defers workflow configuration, local ticket drafts remain available.
 
-Use `{"version":1}` as the root shape. Optional `defaults` apply across the Home Repo. Optional `products` maps registered names or IDs to scoped overrides. Use only one key per product. Each scope accepts these fields.
+Use `{"version":1}` as the root shape. Optional `defaults` apply across the Home Repo. Optional `products` maps registered names or IDs to scoped overrides. Register the products before proposing their overrides, use one unambiguous key per product, and review a fresh proposal if the registration map changes before verification. Each scope accepts these fields.
 
 | Field | Values |
 | --- | --- |

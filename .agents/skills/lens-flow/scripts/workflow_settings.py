@@ -3,7 +3,7 @@
 import json
 import re
 import uuid
-from pathlib import PurePosixPath
+from pathlib import PurePosixPath, PureWindowsPath
 from urllib.parse import urlsplit
 
 from registration import (digest, encode, finish_move, local, move_new, read_map,
@@ -34,7 +34,8 @@ def relative_path(value):
         return False
     path = PurePosixPath(value)
     return path.as_posix() == value and not path.is_absolute() and bool(path.parts) and not any(
-        part == ".." or part.rstrip(" .") != part for part in path.parts
+        part.casefold() in {"..", ".git", ".lens"} or part.rstrip(" .") != part
+        or PureWindowsPath(part).is_reserved() for part in path.parts
     )
 
 
@@ -57,7 +58,9 @@ def destination(kind, value):
         return len(segments) >= 2 and (kind == "gitlab" or len(segments) == 2) and all(
             re.fullmatch(r"[\w.-]+", part, re.ASCII) and part not in {".", ".."} for part in segments
         )
-    return not any(char in value for char in "@?#\\")
+    return not value.startswith("/") and not PureWindowsPath(value).drive and not any(
+        char in value for char in "@?#\\"
+    )
 
 
 def validate_pstack(data):
@@ -108,12 +111,39 @@ def validate(settings):
     return settings
 
 
-def read_settings(home):
+def product_routes(home, settings):
+    overrides = settings.get("products", {})
+    if not overrides:
+        return None, {}, {}
+    fingerprint, registrations = read_map(home / "lens-repositories.json")
+    aliases = {}
+    for key, label in registrations["products"].items():
+        for alias in {key.casefold(), label.casefold()}:
+            aliases.setdefault(alias, set()).add(key)
+    scopes = {}
+    for key, scope in overrides.items():
+        product = registered_product(aliases, key)
+        require(product not in scopes, "Multiple workflow overrides identify the same product.")
+        scopes[product] = scope
+    return fingerprint, aliases, scopes
+
+
+def registered_product(aliases, key):
+    matches = aliases.get(key.casefold(), set())
+    require(matches, f"Unknown workflow product {key!r}. Register it before configuring its workflow.")
+    require(len(matches) == 1, f"Ambiguous workflow product {key!r}. Use an unambiguous registered name or ID.")
+    return next(iter(matches))
+
+
+def read_settings(home, product=None):
     path = local(home / FILENAME)
     if not path.exists():
-        return None
+        return None, {}
     try:
-        return validate(json.loads(path.read_bytes(), object_pairs_hook=unique_fields))
+        settings = validate(json.loads(path.read_bytes(), object_pairs_hook=unique_fields))
+        _, aliases, scopes = product_routes(home, settings)
+        scoped = scopes.get(registered_product(aliases, product), {}) if product and scopes else {}
+        return settings, scoped
     except (ValueError, TypeError) as error:
         raise ValueError(f"Invalid {FILENAME}. Preserve it and resolve the issue. {error}") from None
 
@@ -121,21 +151,9 @@ def read_settings(home):
 def for_delivery(home, product):
     """Return the effective settings for the reviewed product or standalone project."""
     home = home.resolve()
-    settings = read_settings(home) or {}
+    settings, scoped = read_settings(home, product)
+    settings = settings or {}
     defaults = settings.get("defaults", {})
-    overrides = settings.get("products", {})
-    scoped = {}
-    if product and overrides:
-        _, registrations = read_map(home / "lens-repositories.json")
-        names = {product.casefold()}
-        for key, label in registrations["products"].items():
-            if names & {key.casefold(), label.casefold()}:
-                names.update((key.casefold(), label.casefold()))
-                break
-        choices = [scope for key, scope in overrides.items() if key.casefold() in names]
-        require(len(choices) <= 1, "Multiple workflow overrides identify this product.")
-        if choices:
-            scoped = choices[0]
     pstack = defaults.get("pstack", {}) | scoped.get("pstack", {})
     models = {}
     for scope in (defaults, scoped):
@@ -154,7 +172,13 @@ def for_delivery(home, product):
 
 
 def revision(draft):
-    return digest(encode([draft["context"], draft["nonce"], draft["settings"]]))
+    return digest(encode([draft["context"], draft["nonce"], draft["settings"], draft["map"]]))
+
+
+def check_approved_map(home, draft):
+    if draft["map"] is not None:
+        require(read_map(home / "lens-repositories.json")[0] == draft["map"],
+                "Stale workflow approval. The registration map changed. Review a fresh proposal.")
 
 
 def setup_workflow(manager, action, settings=None, approved=None):
@@ -171,7 +195,8 @@ def setup_workflow(manager, action, settings=None, approved=None):
     if action == "workflow-approve":
         require(draft and approved == draft["revision"] and draft["status"] == "pending",
                 "Stale workflow approval. Show the current proposal.")
-        require(read_settings(manager.home) is None, f"{FILENAME} already exists. Preserve the current file.")
+        check_approved_map(manager.home, draft)
+        require(read_settings(manager.home)[0] is None, f"{FILENAME} already exists. Preserve the current file.")
         draft["status"] = "saving"
         store(state, draft)
 
@@ -179,13 +204,15 @@ def setup_workflow(manager, action, settings=None, approved=None):
         expected = digest(encode(draft["settings"]))
         stage = manager.folder / (draft["revision"] + ".workflow-part")
         if action in {"workflow-approve", "workflow-resume"}:
+            check_approved_map(manager.home, draft)
             finish_move(stage, target, expected)
-            if read_settings(manager.home) is None:
+            if read_settings(manager.home)[0] is None:
                 require(not draft.get("publishing") or local(stage).is_file(),
                         "The approved workflow file disappeared. Preserve the current project state.")
                 stage_map(stage, draft["settings"])
                 draft["publishing"] = True
                 store(state, draft)
+                check_approved_map(manager.home, draft)
                 move_new(stage, target)
             require(local(target).is_file() and digest(target.read_bytes()) == expected,
                     f"{FILENAME} differs from the approved proposal. Preserve the current file.")
@@ -196,28 +223,35 @@ def setup_workflow(manager, action, settings=None, approved=None):
             return {"status": "saving", "file": FILENAME, "revision": draft["revision"],
                     "settings": draft["settings"]}
 
-    current = read_settings(manager.home)
+    current, _ = read_settings(manager.home)
     if action == "workflow-propose":
         validate(settings)
+        map_fingerprint, _, _ = product_routes(manager.home, settings)
         if current is not None:
             require(settings == current, f"{FILENAME} already exists. Preserve the current file.")
-        elif not draft or draft["status"] != "pending" or draft["settings"] != settings:
+        elif (not draft or draft["status"] != "pending" or draft["settings"] != settings
+              or draft["map"] != map_fingerprint):
             draft = {"context": manager.context, "nonce": uuid.uuid4().hex,
-                     "settings": settings, "status": "pending"}
+                     "settings": settings, "status": "pending", "map": map_fingerprint}
             draft["revision"] = revision(draft)
             store(state, draft)
 
     if action == "workflow-verify":
         require(current is not None, f"No saved {FILENAME}.")
         if draft and draft["status"] == "saved":
+            check_approved_map(manager.home, draft)
             require(current == draft["settings"], "Saved workflow differs from the approved proposal.")
     if action == "workflow-resume":
         require(draft and draft["status"] == "saved", "There is no approved workflow save to resume.")
+        check_approved_map(manager.home, draft)
         require(current == draft["settings"], "Saved workflow differs from the approved proposal.")
 
     if current is not None:
         return {"status": "configured", "file": FILENAME, "settings": current}
     if draft:
         status = "changed" if draft["status"] == "saved" else draft["status"]
+        if status == "pending" and draft["map"] is not None:
+            if read_map(manager.home / "lens-repositories.json")[0] != draft["map"]:
+                status = "changed"
         return {"status": status, "file": FILENAME, "revision": draft["revision"], "settings": draft["settings"]}
     return {"status": "unconfigured", "file": FILENAME}
