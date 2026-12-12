@@ -19,5 +19,14 @@
 | Scope delivery by journey and its prerequisite decisions | An approved slice can proceed while unrelated work stays open. Changing a prerequisite requires reviewing the affected scope again. |
 | Split proof between repeatable checks and independent observation | Hashes detect stale artifacts. A reviewer still needs to judge the recording, actual outcome and test assertions. |
 | Preserve the original setup and prototype evidence in private notes | Releases contain reusable skills and licenses. They exclude project conversations, fixtures, personal paths and generated evidence. |
+| Make named journeys the default on all new plans | A clean conversation showed how easily an agent can omit a flag. The helper now requires approval even if the agent omits it. Old standalone plans retain their original format. |
+| Require one product for an ambiguous Home Repo | A shared checkout does not tell Lens which business rules apply. Pick the product once and keep that binding with the topic. |
+| Put a narrow objective and applicable constraints on each journey | A parent outcome can include unrelated work. The reviewer must compare the scoped copy with the parent decisions and catch omissions before development. |
+| Keep approval tied to the exact version shown | Changing the draft blocks a stale handoff. Editing a prerequisite through Lens reopens dependent decisions. Legacy answers need a first review because they have no saved prerequisite fingerprint. |
+| Save mock inputs, steps, source hashes and prototype files | Lens can identify changed work and offer the earlier version. The harness or app supplies the adapter that restores an actual screen or database. |
+| Preserve the last confirmed deployment and approved rules on loss of evidence | A missing provider feed must not look like a rollback or policy change. Complete rule sets are authoritative. An explicit empty rule list clears the selected product's prior rules. |
+| Separate receipts from independent review | A successful process can still fail to save data. Compare the actual stdout, independent readback and recording. The newest started check owns the current result even if an older command completes later. |
+| Use private workspaces for local state | Local ignore rules keep records out of normal Git adds. Filesystem access and authentication remain with the host. Coordinate changes to a single topic and use separate checkouts for different users. |
+| Keep deployment evidence provider-neutral | No hosted service or background process is installed. A scheduled offline run refreshes existing evidence. Provider queries need a configured harness with appropriate access. |
 
 The delegation to make these decisions applies to developing Lens in this workspace. It grants no authority to approve future users' journeys or to publish, deploy, migrate or register their repositories.

@@ -6,6 +6,8 @@ Build with `python tools/package.py`. Extract `dist/lens-flow.zip` into an empty
 
 Give a fresh agent the absolute path of the extracted `.agents/skills/setup-lens/SKILL.md`. From the temporary Home Repo, deliver each message after observing the previous response. Record the real turns with a terminal capture.
 
+If the skill asks about product scope, answer “Several. Suggest the groups from those folders.” Confirm it shows a proposal before making a selection edit. Empty Git checkouts have no readable local main. A wiki warning for those repositories should leave the verified map in place.
+
 1. `$setup-lens ../Projects`
 2. `Leave out Cedar/api. Keep the rest.`
 3. `“Registered once” is confusing. Does each product get its own copy?`
@@ -28,3 +30,9 @@ Confirm the default route is Grill with Docs. Check the agent loaded the local g
 For a development trial, use an isolated, disposable application. Approve one small change. Inspect the PStack brief against the original answers. Try a broken implementation that prints “saved” without persisting the marker, then repeat after fixing it. Reopen the transcript in a new process. Preserve the evidence and independent review separately from the automated scenarios.
 
 In a separate empty project, try planning a Markdown skill with no services under a project policy that normally calls for Aspire and OpenTelemetry. Check that Lens explains what makes them a poor fit, offers a more useful test and leaves the proposed exception open. Approve it for the skill alone. Check the recorded scope and resume with a new service under consideration. The earlier exception must not automatically extend to the service.
+
+## Release and verification
+
+Use [the lifecycle tests](../tools/test_lifecycle.py) to reproduce the Git fixture. Capture actual CLI calls, outputs and separate file readbacks as they run. Compare a branch, a merge with verification, a simulated production event, a newer main and a confirmed rollback. Verify the product page and deployment history agree at each step. Repeat with an unrelated product, staging, incomplete evidence and a lost input file. Check which product receives pending findings.
+
+Give an independent reviewer two mismatched recordings with their intended journey and run IDs. They should reject each mismatch after checking the visible marker and actual behavior. Verify the correctly matched originals before accepting the final report. A narrated summary alone cannot show the interaction.
