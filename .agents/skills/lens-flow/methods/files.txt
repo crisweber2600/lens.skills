@@ -48,8 +48,10 @@ references/decide.md
 references/proof.md
 references/wiki.md
 scripts/bundle.py
+scripts/continuity.py
 scripts/flow.py
 scripts/inventory.py
+scripts/journey.py
 scripts/proof.py
 scripts/refresh.py
 scripts/registration.py

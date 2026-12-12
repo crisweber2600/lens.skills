@@ -22,6 +22,8 @@ sys.dont_write_bytecode = True
 from bundle import PSTACK, SKILL, check_install
 import proof
 import refresh
+import journey
+import continuity
 from registration import local, private_dir, protect, read_map, store
 
 BMAD = SKILL / "methods/bmad/brainstorming"
@@ -40,7 +42,7 @@ def ideas(folder, action, *args):
 
 def session(name):
     require(re.fullmatch("[a-z0-9]+(-[a-z0-9]+)*", name), "Use a lowercase topic slug.")
-    folder = local(local(Path.cwd() / ".lens") / name)
+    folder = local(local(Path.cwd().resolve() / ".lens") / name)
     if folder.is_dir():
         for entry in folder.iterdir():
             if entry.suffix in (".md", ".json", ".yaml"):
@@ -71,11 +73,14 @@ def select_outcome(folder, args):
         "examples": {key: dict(given="", when="", then="", observe="")
                      for key in ("success", "boundary")},
     }
+    if args.guided or (Path.cwd() / "lens-repositories.json").is_file():
+        plan["guided"] = True
     ideas(folder, "add", "--type", "decision", "--by", "user", "--text", args.outcome)
     ideas(folder, "set", "--key", "status", "--value", "complete")
     with (folder / "plan.yaml").open("x", encoding="utf-8") as f:
         yaml.safe_dump(plan, f, sort_keys=False, allow_unicode=True)
     print(folder / "plan.yaml")
+    continuity.progress(folder, "plan", args.route)
 
 
 def next_step(plan):
@@ -124,12 +129,13 @@ def next_step(plan):
             return f"Complete the example and its proof method: {name}."
 
 
-def brief_for(folder, plan_text, args):
-    log = (folder / "ideas.md").read_text("utf-8")
+def brief_for(folder, plan_text, args, reviewed=None):
+    topic = folder.parent.parent if reviewed else folder
+    log = (topic / "ideas.md").read_text("utf-8")
     header = yaml.safe_load(re.split(r"^---$", log, maxsplit=2, flags=re.M)[1])
     require(header.get("status") == "complete", "Wrap up the brainstorm first.")
-    fingerprint = digest("\0".join((folder.resolve().as_posix(), log, plan_text)))
-    path = folder / "decision-review.json"
+    fingerprint = reviewed or digest("\0".join((folder.resolve().as_posix(), log, plan_text)))
+    path = local(folder / "decision-review.json")
     if args.action == "review":
         review = dict(inputs=fingerprint, reviewer=args.by, result=args.result)
         store(path, review)
@@ -141,8 +147,12 @@ def brief_for(folder, plan_text, args):
         require(args.action == "status", message)
         print(message)
         return
-    return (f"# {header['topic']}\n\n{header['goal']}\n\n"
-            f"[Brainstorm](ideas.md) · Reviewed inputs `{fingerprint}`\n\n"
+    base = "snapshots/" + yaml.safe_load(plan_text)["journey"]["snapshot"] if reviewed else ""
+    scope = (f"# {header['topic']}\n\n{header['goal']}\n\n[Brainstorm](ideas.md)" if not reviewed else
+             f"# {folder.name}\n\nUse the approved [prototype]({base}/prototype.md), [logic]({base}/logic.mmd) "
+             f"and [scenarios]({base}/scenarios.feature) in this folder. Match the approved steps, controls and "
+             "displayed information. Stop for approval before changing the journey.")
+    return (f"{scope} · Reviewed inputs `{fingerprint}`\n\n"
             f"Reviewed by {nonempty(review['reviewer'])} — {nonempty(review['result'])}\n\n"
             "## PStack development brief\n\n"
             f"Use the bundled PStack playbook at `{PSTACK}` relative to the Lens skill folder. "
@@ -235,40 +245,88 @@ def run(args):
     if args.action == "start":
         require(not folder.exists(), "Session already exists. Use status.")
         if args.product:
-            refresh.product_id(Path.cwd(), args.product)
+            refresh.product_id(Path.cwd().resolve(), args.product)
         ideas(folder, "start", "--topic", args.topic, "--goal", args.goal, "--mode", args.mode)
         protect(folder)
-        refresh.session_refresh(Path.cwd(), folder, args.product)
+        refresh.session_refresh(Path.cwd().resolve(), folder, args.product)
+        continuity.progress(folder, "brainstorm", args.goal)
         print(f"BMad techniques and mode references: {BMAD}")
         return
+    topic = folder
     plan_path = folder / "plan.yaml"
     if args.action == "status":
         require(folder.is_dir(), "Missing topic. Start it first.")
-        refresh.session_refresh(Path.cwd(), folder, args.product)
+        refresh.session_refresh(Path.cwd().resolve(), folder, args.product)
     if args.action == "note":
         require(not plan_path.exists(), "Brainstorm closed. Update plan.yaml.")
         ideas(folder, "add", "--type", args.kind, "--by", args.by, "--text", args.text)
+        continuity.progress(folder, "brainstorm", args.kind)
         return
     if args.action == "plan":
         return select_outcome(folder, args)
+    if getattr(args, "journey", None) and args.action != "journey":
+        folder = journey.directory(topic, args.journey)
+        require(folder.is_dir(), "Missing journey. Select the journey scope first.")
+        journey.read_scope(folder)
+        journey.product(topic)
+    if args.action == "checkpoint":
+        return continuity.checkpoint(folder, args, sources)
+    if args.action == "restore":
+        return continuity.restore(folder, sources, args.revision)
+    if args.action == "status":
+        continuity.restore(folder, sources, summary=True)
     if not plan_path.exists() and args.action == "status":
         print("Brainstorm", (folder / "ideas.md").read_text("utf-8"), sep="\n")
         return
     raw = plan_path.read_text("utf-8")
     plan = yaml.safe_load(raw)
     todo = next_step(plan)
+    if continuity.invalidate_changed(topic, plan):
+        raw = plan_path.read_text("utf-8")
+        todo = next_step(plan)
+    if getattr(args, "edit_plan", False):
+        return continuity.change(topic, plan, args, next_step)
+    if args.action == "journey":
+        return journey.create(topic, plan, args)
+    scoped = folder != topic
+    if scoped:
+        plan = journey.selection(folder, plan)
+        todo = next_step(plan)
+        raw = yaml.safe_dump(plan, sort_keys=False, allow_unicode=True)
+        if args.action in ("present", "approve"):
+            return journey.decide(folder, plan, args, next_step)
+    elif plan.get("guided") or local(folder / "journeys").exists():
+        message = "Select one journey with --journey before review or delivery."
+        require(args.action == "status", message)
+        print(message)
     if args.action == "status":
         print(raw)
+        if not scoped and (plan.get("guided") or (folder / "journeys").exists()):
+            if (folder / "journeys").exists():
+                print("Journeys", ", ".join(sorted(p.name for p in (folder / "journeys").iterdir() if p.is_dir())))
+            print(todo or "Present the next journey for review.")
+            return
         if todo:
             print(todo)
             return
     require(not todo, todo)
-    brief = brief_for(folder, raw, args)
+    reviewed = None
+    if scoped:
+        try:
+            reviewed = journey.ready(folder, plan, args, next_step)
+        except (ValueError, FileNotFoundError) as error:
+            if args.action != "status":
+                raise
+            print("Next review", error)
+            return
+        raw = yaml.safe_dump(plan, sort_keys=False, allow_unicode=True)
+    brief = brief_for(folder, raw, args, reviewed)
     if not brief:
         return
-    path = folder / "brief.md"
+    path = local(folder / "brief.md")
     if args.action == "handoff":
-        path.write_text(brief, "utf-8")
+        continuity.write_text(path, brief)
+        continuity.progress(folder, "handoff", "Verify the approved examples.")
         print(f"Use {path} with the bundled PStack method at {SKILL / PSTACK}.")
         return
     current = path.exists() and path.read_text("utf-8") == brief
@@ -279,14 +337,15 @@ def run(args):
     fingerprint = digest(brief)
     if getattr(args, "proof_action", False):
         if proof.run(args, folder, plan, fingerprint, sources):
-            refresh.session_refresh(Path.cwd(), session(args.name))
+            refresh.session_refresh(Path.cwd().resolve(), session(args.name))
+            continuity.progress(folder, "independent review", "Revalidate the saved proof with report.")
         return
     if args.action == "check":
         require(args.case in plan["examples"], "Unknown example.")
         return check(folder, args.case, args.command, fingerprint, args.source)
     print(f"PStack | {path} | saved checks for this brief")
     for case in plan["examples"]:
-        receipt = folder / f"{case}.json"
+        receipt = local(folder / f"{case}.json")
         last = json.loads(receipt.read_text("utf-8")) if receipt.exists() else {}
         state = "missing or stale"
         if last.get("brief") == fingerprint and last.get("case") == case:
@@ -306,6 +365,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     actions = parser.add_subparsers(dest="action", required=True)
     proof.add_commands(actions)
+    journey.register(actions, nonempty)
+    continuity.register(actions, nonempty)
     refresh.options(actions.add_parser("refresh", help="Refresh local Home Repo evidence once."))
     actions.add_parser("methods", help="Check and list the local methods that ship with Lens.")
     commands = {}
@@ -313,6 +374,8 @@ def main():
         commands[name] = actions.add_parser(name)
         commands[name].add_argument("name")
     start = commands["start"]
+    for name in ("status", "review", "handoff", "check"):
+        commands[name].add_argument("--journey", type=nonempty)
     for action in (start, commands["status"]):
         action.add_argument("--product", type=nonempty)
     start.add_argument("--topic", type=nonempty, required=True)
@@ -323,6 +386,7 @@ def main():
     note.add_argument("kind", choices=["idea", "insight", "question", "decision", "direction", "technique"])
     note.add_argument("text", type=nonempty)
     plan = commands["plan"]
+    plan.add_argument("--guided", action="store_true")
     plan.add_argument("route", nargs="?", default="grill-with-docs",
                       choices=["grill-with-docs", "wayfinder"])
     plan.add_argument("--outcome", type=nonempty, required=True)
