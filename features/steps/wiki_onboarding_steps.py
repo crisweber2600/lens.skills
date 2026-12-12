@@ -200,3 +200,77 @@ def second_pending(ctx):
 @then("the reviewed documentation remains in its original pages")
 def retained_content(ctx):
     reviewed_content(ctx)
+
+
+@when("I register a Node caller and Python API with Aspire installation deferred")
+def register_services(ctx):
+    home, _, _ = ctx.setup_scope
+    repo = ctx.service_checkout = (ctx.setup_root / "local-services").resolve()
+    repo.mkdir()
+    git(ctx, repo, "init", "--quiet", "--initial-branch=main")
+    (repo / "package.json").write_text('{"scripts":{"start":"node index.js"}}', "utf-8")
+    (repo / "index.js").write_text(
+        "require('http').createServer(async (_,res) => res.end(await "
+        "(await fetch(process.env.services__api__http__0)).text())).listen(Number(process.env.PORT))", "utf-8")
+    (repo / "main.py").write_text(
+        "import os, http.server as http\n"
+        "http.HTTPServer(('127.0.0.1', int(os.environ['PORT'])), http.BaseHTTPRequestHandler).serve_forever()",
+        "utf-8")
+    commit(ctx, repo, "Add Node and Python entry points")
+    draft = setup(ctx, "sources", "-", data={"paths": [str(repo)]})
+    candidate, = draft["selection"]
+    selected = setup(ctx, "select", draft["revision"], "-", data={candidate: ["Dispatch"]})
+    ctx.wiki_approval = setup(ctx, "--skip-aspire", "approve", selected["revision"])
+    mapping = json.loads((home / "lens-repositories.json").read_bytes())
+    ctx.service_product, = mapping["products"]
+    ctx.host_dir = home / "aspire" / "dev"
+    ctx.service_page = wiki(ctx) / "products" / f"{ctx.service_product}.md"
+
+
+@then("setup lists both workloads and public extension queries without installing agent skills")
+def check_discovery(ctx):
+    assert ctx.wiki_approval["aspire"]["status"] == "deferred"
+    data = ctx.wiki_approval["wiki"]["apphosts"]
+    assert data["applicable"] and data == setup(ctx, "apphost-candidates")
+    assert {q for row in data["lookups"] for q in row["queries"]} == {"javascript", "python"}
+    ctx.services = {row["kind"]: row for row in data["services"]}
+    assert ctx.services.keys() == {"node", "python"}
+    assert not list((ctx.setup_scope[0] / ".agents/skills").glob("aspire*"))
+
+
+@when("I propose one Home Repo AppHost with the caller referencing the API")
+def propose_host(ctx):
+    services = {"api": dict(ctx.services["python"], launch=dict(executable="python", args=["main.py"], portEnv="PORT")),
+                "web": dict(ctx.services["node"], launch=dict(executable="node", args=["index.js"], portEnv="PORT"))}
+    ctx.host_draft = setup(ctx, "apphost-propose", "-", data=dict(
+        name="dev", product=ctx.service_product, services=services, references={"web": ["api"]}))
+
+
+@then("no AppHost or service reference is published before approval")
+def before_host_approval(ctx):
+    assert not ctx.host_dir.exists()
+    assert "mermaid" not in ctx.service_page.read_text("utf-8")
+
+
+@when("I approve the exact AppHost proposal")
+def approve_host(ctx):
+    setup(ctx, "apphost-approve", ctx.host_draft["revision"])
+
+
+@then("the saved AppHost and product wiki agree on the caller and dependency")
+def check_service_graph(ctx):
+    setup(ctx, "verify")
+    manifest = (ctx.host_dir / "lens-apphost.json").read_text("utf-8")
+    assert json.loads(manifest) == ctx.host_draft["proposal"]
+    assert json.loads(manifest)["references"] == {"web": ["api"]}
+    assert json.dumps(str(ctx.service_checkout))[1:-1] not in manifest
+    page = ctx.service_page.read_text("utf-8")
+    assert "../../aspire/dev/AppHost.csproj" in page and '["web"] --> s0["api"]' in page
+
+
+@then("the service paths resolve privately without changing the source checkout")
+def check_service_bindings(ctx):
+    bindings = setup(ctx, "apphost-env", "dev")
+    for service in ctx.host_draft["proposal"]["services"].values():
+        assert bindings[service["environment"]] == str(ctx.service_checkout)
+    assert not git(ctx, ctx.service_checkout, "status", "--porcelain")

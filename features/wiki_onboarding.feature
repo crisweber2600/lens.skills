@@ -16,3 +16,12 @@ Feature: Build the Home Repo wiki during setup
     When I add a second documented checkout for product "Receiving"
     Then setup queues only the added checkout and its product for review
     And the reviewed documentation remains in its original pages
+
+  Scenario: Review a polyglot AppHost while working offline
+    When I register a Node caller and Python API with Aspire installation deferred
+    Then setup lists both workloads and public extension queries without installing agent skills
+    When I propose one Home Repo AppHost with the caller referencing the API
+    Then no AppHost or service reference is published before approval
+    When I approve the exact AppHost proposal
+    Then the saved AppHost and product wiki agree on the caller and dependency
+    And the service paths resolve privately without changing the source checkout
