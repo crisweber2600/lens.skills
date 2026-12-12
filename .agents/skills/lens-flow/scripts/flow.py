@@ -73,8 +73,7 @@ def select_outcome(folder, args):
         "examples": {key: dict(given="", when="", then="", observe="")
                      for key in ("success", "boundary")},
     }
-    if args.guided or (Path.cwd() / "lens-repositories.json").is_file():
-        plan["guided"] = True
+    plan["guided"] = True
     ideas(folder, "add", "--type", "decision", "--by", "user", "--text", args.outcome)
     ideas(folder, "set", "--key", "status", "--value", "complete")
     with (folder / "plan.yaml").open("x", encoding="utf-8") as f:
@@ -249,8 +248,8 @@ def run(args):
     folder = session(args.name)
     if args.action == "start":
         require(not folder.exists(), "Session already exists. Use status.")
-        if args.product:
-            refresh.product_id(Path.cwd().resolve(), args.product)
+        if args.product or (Path.cwd() / "lens-repositories.json").exists():
+            refresh.for_session(Path.cwd().resolve(), args.product)
         ideas(folder, "start", "--topic", args.topic, "--goal", args.goal, "--mode", args.mode)
         protect(folder)
         refresh.session_refresh(Path.cwd().resolve(), folder, args.product)
@@ -363,7 +362,7 @@ def run(args):
             except (OSError, ValueError):
                 pass
         print(f"{case}: {state}")
-    print("Command history only. Check observed effects and independent review in review.md.")
+    print("Command history only. Use report to revalidate observed effects and independent review.")
 
 
 def main():
@@ -391,7 +390,7 @@ def main():
     note.add_argument("kind", choices=["idea", "insight", "question", "decision", "direction", "technique"])
     note.add_argument("text", type=nonempty)
     plan = commands["plan"]
-    plan.add_argument("--guided", action="store_true")
+    plan.add_argument("--guided", action="store_true", help="Require journey approval (default for new plans).")
     plan.add_argument("route", nargs="?", default="grill-with-docs",
                       choices=["grill-with-docs", "wayfinder"])
     plan.add_argument("--outcome", type=nonempty, required=True)

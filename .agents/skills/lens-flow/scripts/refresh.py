@@ -36,6 +36,14 @@ def product_id(home, product=None):
     return next(iter(products)) if len(products) == 1 else None
 
 
+def for_session(home, product):
+    key = product_id(home, product)
+    if not key:
+        _, data = read_map(home / "lens-repositories.json")
+        require(not data["products"], "This Home Repo covers several products. Select one with --product.")
+    return key
+
+
 def once(home, product=None):
     import wiki
     require(local(home / "lens-repositories.json").is_file(), "Run Setup Lens in this Home Repo first.")
@@ -82,8 +90,8 @@ def session_refresh(home, folder, product=None):
         if product:
             require(product_id(home, product) == saved["product"], "This topic already belongs to a different product.")
         product = saved["product"]
+    key = for_session(home, product)
     try:
-        key = product_id(home, product)
         if key and not binding.exists():
             store(binding, {"product": key, "home": str(home), "topic": folder.name})
         result = once(home, key)

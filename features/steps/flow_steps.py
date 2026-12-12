@@ -60,6 +60,9 @@ def choose(ctx, route):
     flow(ctx, "plan", route, "--outcome", OUTCOME, "--why", GOAL, "--constraint", "Work offline",
          "--park", "Cloud sync", "--question", "Which format?", "--question", "Which file name?")
     ctx.plan = yaml.safe_load(ctx.plan_path.read_text("utf-8"))
+    assert ctx.plan.pop("guided") is True
+    # These scenarios exercise plans saved before journeys were introduced.
+    save(ctx)
     assert ctx.plan["route"] == route
     assert "interview_review" not in ctx.plan
 
@@ -291,3 +294,59 @@ def boundary_result(ctx):
     receipt = json.loads((ctx.folder / "boundary.json").read_text("utf-8"))
     assert receipt["exit"] == 0 and "Missing draft rejected. No export created." in receipt["output"]
     assert not (ctx.project / "export.json").exists()
+
+@when("I finish a new interview with both examples")
+def new_plan(ctx):
+    flow(ctx, "plan", "--outcome", OUTCOME, "--question", "Which format?", "--question", "What name?")
+    ctx.plan = yaml.safe_load(ctx.plan_path.read_text("utf-8"))
+    assert ctx.plan["guided"]
+    complete(ctx)
+    save(ctx)
+
+
+@then("a general handoff is refused before any development brief exists")
+def guided_gate(ctx):
+    assert "--journey" in flow(ctx, "handoff", fails=True)
+    assert not (ctx.folder / "brief.md").exists()
+
+
+def prepare_approach(ctx):
+    flow(ctx, "journey", "export", "--outcome", OUTCOME, "--decision", "d1", "--decision", "d2")
+    ctx.scope = ctx.folder / "journeys/export"
+    ctx.approach = ctx.scope / "approach.md"
+    ctx.approach.write_text("Disposable terminal export with mock files", "utf-8")
+    ctx.revision = flow(ctx, "present", "export", "approach").strip()
+
+
+def accept_approach(ctx, fails=False):
+    return flow(ctx, "approve", "export", "approach", ctx.revision, "--by", "Owner",
+                "--reason", "Try the isolated command", fails=fails)
+
+
+@when("I present an approach then change the proposed trial")
+def change_approach(ctx):
+    prepare_approach(ctx)
+    ctx.approach.write_text("Modify the application directly", "utf-8")
+
+
+@then("approving the earlier approach leaves the trial unapproved")
+def reject_stale_approach(ctx):
+    assert "stale" in accept_approach(ctx, fails=True)
+    assert not (ctx.scope / "approvals/approach.json").exists()
+
+
+@when("I approve an approach and write a contradictory boundary scenario")
+def contradict(ctx):
+    prepare_approach(ctx)
+    accept_approach(ctx)
+    (ctx.scope / "prototype.md").write_text("Export the draft", "utf-8")
+    (ctx.scope / "logic.mmd").write_text("flowchart TD\nDraft --> Export", "utf-8")
+    (ctx.scope / "scenarios.feature").write_text(
+        "Feature: Export\nScenario: success\nGiven A draft\nWhen Export it\nThen Readable JSON\n"
+        "Scenario: boundary\nGiven No draft\nWhen Export it\nThen Export an empty document\n", "utf-8")
+
+
+@then("Lens refuses to present the inconsistent journey")
+def reject_wrong_bdd(ctx):
+    assert "Scenario: boundary" in flow(ctx, "present", "export", "journey", fails=True)
+    assert not (ctx.scope / "approvals/pending.json").exists()

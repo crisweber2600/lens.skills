@@ -119,6 +119,9 @@ class Lifecycle(unittest.TestCase):
         initial = self.commit("Before markers", {"src/main.py": "print('No marker')\n"})
         selection = self.setup_home("Alpha", "Beta")
         self.milestone(f"Setup approved {selection}. Reopened one shared repo and two product pages at {initial}.")
+        ambiguous = self.cli("flow", "start", "ambiguous", "--topic", "Marker", "--goal", "Save", status=1)
+        self.assertIn("--product", ambiguous.stderr)
+        self.assertFalse((self.home / ".lens/ambiguous").exists())
 
         self.git(self.repo, "checkout", "-qb", "marker")
         branch = self.commit("Save a marker", {"src/main.py": "print('Saved marker')\n"})

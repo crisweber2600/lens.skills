@@ -85,6 +85,8 @@ def plan_session(ctx, project, slug, idea):
     invoke(ctx, project, "plan", slug, "--outcome", idea, "--question", "Which marker?")
     path = project / ".lens" / slug / "plan.yaml"
     plan = yaml.safe_load(path.read_text("utf-8"))
+    # Load the older standalone format to test pre-journey handoffs across copies.
+    assert plan.pop("guided") is True
     assert plan["route"] == "grill-with-docs"
     plan["decisions"]["d1"].update(answer=idea, reason="Distinctive marker")
     plan["examples"] = {

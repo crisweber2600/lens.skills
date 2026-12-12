@@ -20,12 +20,13 @@ class Journey(unittest.TestCase):
         self.topic = self.root / ".lens/marker"
         self.command("start", "--topic", "Reading", "--goal", "Save my place")
         self.command("note", "user", "idea", "Keep the line without sharing raw-session-secret")
-        self.command("plan", "--guided", "--outcome", "Return to a selected line and publish reports",
+        self.command("plan", "--outcome", "Return to a selected line and publish reports",
                      "--constraint", "Reports support CSV",
                      "--question", "What should persist?", "--question", "Publish a summary?")
         self.command("ticket", "copy", "--question", "Which line?", "--needs", "d1")
         self.command("ticket", "replace", "--question", "Replace a marker?", "--needs", "copy")
         self.command("decide", "d1", "--answer", "Line number", "--reason", "No transcript needed")
+        self.assertIs(self.read()["guided"], True)
 
     def command(self, verb, *args, fails=False):
         proc = subprocess.run([sys.executable, "-B", FLOW, verb, "marker", *args], cwd=self.root,
@@ -97,6 +98,7 @@ class Journey(unittest.TestCase):
         print("Grill with Docs retained prior reasons across decline, accept and targeted reopening.")
 
     def test_journey(self):
+        self.assertIn("--journey", self.command("handoff", fails=True))
         folder = self.prepare()
         scope = ("--journey", "save")
         self.command("handoff", fails=True)
