@@ -1,0 +1,78 @@
+# Verify a reviewed journey
+
+Run these commands from the target project root with the local Lens Flow helper. Use the current brief and the approved cases. Keep the receipts, manifests, captures and reports under the selected scope. A mapped journey uses its own directory under `.lens/<topic>/journeys/<journey>/`. An ordinary topic uses `.lens/<topic>/`.
+
+## Record the real result
+
+Run a trusted assertion command for every case with `flow check <topic> --source <file> <case> -- <command> <args>`. Watch the relevant implementation, scripts and assertions by repeating `--source`. Drive the actual entry point and reopen the resulting state in a fresh reader. An expected rejection should assert the exact failure and that the protected state stayed unchanged.
+
+Lens sets `LENS_PROOF_RUN` in the check command's environment. A harness can copy that value into a sanitized capture or print it in a separate terminal inside the recording. For example, `python -c "import os; print('LENS_PROOF_RUN=' + os.environ['LENS_PROOF_RUN'])"` prints the marker from inside the check process or a child it launches. The completed receipt also retains the run ID. Keep the marker out of the user's product flow. Retain a fresh capture of the actual interaction and downstream readback for each check. Put exactly one line of the form `LENS_PROOF_RUN=<id>` in the UTF-8 capture. Keep the observed data and the marker together. Preserve negative controls or extra artifacts with unique names. A simulated product, edited run identifier, or copied command output cannot substitute for a capture of the supported path.
+
+Record the full successful journey as MP4 or WebM. Keep the current success marker visible, such as in the harness output immediately around the recorded interaction. Keep BDD and edge-case observations as separate per-case evidence. An explicitly approved transcript exception may be recorded as `journey.recording: transcript` for a scoped, nonvisual CLI or library journey, or `proof.recording: transcript` for an ordinary topic. The transcript needs the same current success marker plus the complete interaction, observed result and downstream state. Harness and UI journeys require video.
+
+## Save each observation
+
+Create `evidence/` under the scope directory and keep the case capture and observation manifest there. Use distinct files per run and retain old files for review. File references are relative to the scope directory. Use forward slashes and regular files without links.
+
+Write a JSON observation manifest under `evidence/` with these fields, substituting actual observations:
+
+```json
+{
+  "run": "<run from current check receipt>",
+  "observer": "<person or agent who observed this check>",
+  "entry": "<actual entry point and action>",
+  "outcome": "<concrete visible outcome and exact rejection, if applicable>",
+  "downstream": "<separate readback, and what was preserved or changed>",
+  "capture": {
+    "path": "evidence/<case>-<run>.txt",
+    "sha256": "<SHA-256 of capture file>"
+  }
+}
+```
+
+Add a `supporting` list of `{"path": "...", "sha256": "..."}` entries for additional captures, state snapshots, assertions, or negative controls from the run. Obtain a file hash, for example, with `python -c "import hashlib,sys; print(hashlib.sha256(open(sys.argv[1], 'rb').read()).hexdigest())" <file>`. For a large recording, stream it with `hashlib.file_digest` in Python 3.11+.
+
+Run `flow attest <topic> <case> evidence/<case>-<run>.json`. It prints the observation path and SHA-256. The saved observation contains the exact receipt and the evidence references. Repeat for each in-scope case, including the required success and boundary cases.
+
+## Finish with independent review
+
+Give a fresh reviewer the approved brief and prototype, changed sources, recent receipt and observation for every case, original captures and recording. Have them reproduce counterexamples where they can safely do so. Ask them to compare actual behavior with the approved BDD outcomes and readback, play the recording or inspect the approved transcript, inspect the marker, and compare the real journey with the approved prototype, including steps, controls and displayed information. Record unresolved findings and return to the affected decision or check. The reviewer must be independent of implementation and observation.
+
+Save the reviewer's result as a JSON manifest under `evidence/`. Every case in the approved scope needs its observation hash from `flow attest` and a concrete review finding.
+
+```json
+{
+  "reviewer": "<independent reviewer>",
+  "checks": {
+    "success": {
+      "observation": "<SHA-256 printed by attest>",
+      "finding": "<specific assessment of observed outcome and readback>"
+    },
+    "boundary": {
+      "observation": "<SHA-256 printed by attest>",
+      "finding": "<specific assessment of observed rejection and preserved state>"
+    }
+  },
+  "accepted": true,
+  "disposition": "<reproduced findings, dispositions, and remaining gaps if any>",
+  "alignment": "<what the real journey does compared with the approved behavior>",
+  "prototype": {
+    "path": "<approved scope-relative prototype path>",
+    "sha256": "<SHA-256 of the prototype the reviewer used>"
+  },
+  "recording": {
+    "path": "evidence/<journey>-<success-run>.mp4",
+    "sha256": "<SHA-256 of the recording the reviewer played>",
+    "kind": "video",
+    "run": "<run from current success receipt>",
+    "marker_at": "00:00:05",
+    "review": "<what was seen and the outcome demonstrated by the recording>"
+  }
+}
+```
+
+Omit `prototype` only for an ordinary topic without an approved prototype and compare the behavior with the reviewed brief. For an approved transcript exception use `"kind": "transcript"`, omit `marker_at`, and reference the separate transcript. Set `accepted` to true only after every required case and the recording support the approved behavior and blocking findings are resolved.
+
+Run `flow finish <topic> evidence/review-<run>.json`. Retain the printed Markdown report path. Run `flow report <topic>` to revalidate the currently saved result. A new receipt, failed command, watched source change, changed artifact or changed approval can leave the current result open even when earlier reports remain on disk. Keep failed receipts and earlier evidence.
+
+The helper checks scope, freshness, hashes, provenance bindings and required review fields. It does not establish a person's identity, play a recording, recognize all manipulations or judge whether a capture proves the promised behavior. Those judgments belong to the independent reviewer. Local proof records assume trusted control of the checkout and the harness.
