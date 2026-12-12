@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 import uuid
 
 
@@ -70,13 +71,17 @@ class ProofTest(unittest.TestCase):
             verified = proof.run(args, self.folder, self.plan, self.fingerprint, self.hashes)
         return verified, output.getvalue()
 
-    def check(self, case, exit_override=None):
+    def check(self, case, exit_override=None, snapshot=False):
         started = datetime.now(timezone.utc).isoformat()
+        if snapshot:
+            (self.folder / "evidence/before.txt").write_bytes(Path("map.txt").read_bytes())
         command = [sys.executable, "-B", str(self.source), case]
         run = uuid.uuid4().hex
         result = subprocess.run(command, capture_output=True, encoding="utf-8",
                                 env=dict(os.environ, LENS_PROOF_RUN=run))
         end = datetime.now(timezone.utc).isoformat()
+        if snapshot:
+            (self.folder / "evidence/after.txt").write_bytes(Path("map.txt").read_bytes())
         receipt = dict(run=run, case=case, cwd=str(Path.cwd()), brief=self.fingerprint,
                        command=command, started=started, finished=end,
                        exit=result.returncode if exit_override is None else exit_override,
@@ -98,18 +103,24 @@ class ProofTest(unittest.TestCase):
                     entry=f"Ran subject.py {case}", outcome=receipt["output"].strip(),
                     downstream="Reopened map.txt and read the approved checkout")
 
-    def attest(self, receipt):
+    def attest(self, receipt, supporting=()):
         case = receipt["case"]
-        name = self.manifest(f"evidence/{case}.json", self.observation(receipt))
+        observed = self.observation(receipt)
+        if supporting:
+            observed["supporting"] = list(supporting)
+        name = self.manifest(f"evidence/{case}.json", observed)
         verified, output = self.command("attest", case, name)
         self.assertFalse(verified)
         return output.strip().split()[-1]
 
-    def prepare(self):
+    def prepare(self, unchanged_evidence=False):
         success = self.check("success")
         checks = {"success": dict(observation=self.attest(success), finding="Map contains approved checkout only")}
-        boundary = self.check("boundary")
-        checks["boundary"] = dict(observation=self.attest(boundary),
+        boundary = self.check("boundary", snapshot=unchanged_evidence)
+        supporting = []
+        if unchanged_evidence:
+            supporting = [self.descriptor(f"evidence/{point}.txt") for point in ("before", "after")]
+        checks["boundary"] = dict(observation=self.attest(boundary, supporting),
                                   finding="Exact selection error and map unchanged")
         recording = self.capture(f"journey-{success['run']}.txt", success["run"],
                                  "Opened the selection, chose the checkout, saved and reopened the map.")
@@ -129,6 +140,36 @@ class ProofTest(unittest.TestCase):
         self.source.write_text("print('unrelated build')", encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "current fingerprints"):
             self.command("report")
+
+    def test_finish_allows_equal_before_and_after_snapshots(self):
+        review = self.manifest("evidence/review.json", self.prepare(unchanged_evidence=True))
+        self.assertTrue(self.command("finish", review)[0])
+
+    def test_corrected_review_can_retry_after_interrupted_publication(self):
+        review = self.prepare()
+        name = self.manifest("evidence/review.json", review)
+        write = proof.write
+
+        def interrupt(folder, filename, data):
+            if filename.startswith("verified-") and filename.endswith(".json"):
+                raise OSError("simulated interruption before publication")
+            write(folder, filename, data)
+
+        with patch.object(proof, "write", interrupt):
+            with self.assertRaisesRegex(OSError, "simulated interruption"):
+                self.command("finish", name)
+        with self.assertRaises(FileNotFoundError):
+            self.command("report")
+        review["checks"]["boundary"]["finding"] = "Reviewed exact rejection and unchanged map."
+        self.assertTrue(self.command("finish", self.manifest(name, review))[0])
+        self.assertIn(review["checks"]["boundary"]["finding"], self.command("report")[1])
+
+    def test_journey_option_is_available_on_proof_commands(self):
+        for action, arguments in (("attest", ["success", "evidence/case.json"]),
+                                  ("finish", ["evidence/review.json"]), ("report", [])):
+            with self.subTest(action=action):
+                args = self.parse([action, "topic", "--journey", "setup", *arguments])
+                self.assertEqual(args.journey, "setup")
 
     def test_latest_failure_preserves_observation_but_cannot_finish(self):
         review = self.manifest("evidence/review.json", self.prepare())

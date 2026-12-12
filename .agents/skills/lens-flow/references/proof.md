@@ -1,6 +1,6 @@
 # Verify a reviewed journey
 
-Run these commands from the target project root with the local Lens Flow helper. Use the current brief and the approved cases. Keep the receipts, manifests, captures and reports under the selected scope. A mapped journey uses its own directory under `.lens/<topic>/journeys/<journey>/`. An ordinary topic uses `.lens/<topic>/`.
+Run these commands from the target project root with the local Lens Flow helper. Use the current brief and the approved cases. Keep the receipts, manifests, captures and reports under the selected scope. A mapped journey uses its own directory under `.lens/<topic>/journeys/<journey>/`. Select that journey with `--journey <journey>` after the topic argument. An ordinary topic uses `.lens/<topic>/`.
 
 ## Record the real result
 
@@ -30,7 +30,7 @@ Write a JSON observation manifest under `evidence/` with these fields, substitut
 }
 ```
 
-Add a `supporting` list of `{"path": "...", "sha256": "..."}` entries for additional captures, state snapshots, assertions, or negative controls from the run. Obtain a file hash, for example, with `python -c "import hashlib,sys; print(hashlib.sha256(open(sys.argv[1], 'rb').read()).hexdigest())" <file>`. For a large recording, stream it with `hashlib.file_digest` in Python 3.11+.
+Add a `supporting` list of `{"path": "...", "sha256": "..."}` entries for additional captures, state snapshots, assertions, or negative controls from the run. Save before and after snapshots to distinct files, even when their hashes match. Obtain a file hash, for example, with `python -c "import hashlib,sys; print(hashlib.sha256(open(sys.argv[1], 'rb').read()).hexdigest())" <file>`. For a large recording, stream it with `hashlib.file_digest` in Python 3.11+.
 
 Run `flow attest <topic> <case> evidence/<case>-<run>.json`. It prints the observation path and SHA-256. The saved observation contains the exact receipt and the evidence references. Repeat for each in-scope case, including the required success and boundary cases.
 

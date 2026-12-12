@@ -298,13 +298,18 @@ def verify_review(folder, plan, review, receipts, observed, final_key):
                 require(prior["scope"] == scope(folder, plan, primary["brief"])
                         and old_recording["run"] == primary["run"],
                         "This recording already supports another completed proof. Capture a new journey run.")
-    artifacts = [media]
+    captures = [media]
+    supporting = []
     for row in observed.values():
-        artifacts.append(row["data"]["capture"])
-        artifacts.extend(row["data"].get("supporting", []))
-    require(len({item["sha256"] for item in artifacts}) == len(artifacts)
-            and len({item["path"].casefold() for item in artifacts}) == len(artifacts),
-            "Each case capture, supporting artifact and recording needs distinct evidence.")
+        captures.append(row["data"]["capture"])
+        supporting.extend(row["data"].get("supporting", []))
+    primary_hashes = {item["sha256"] for item in captures}
+    require(len(primary_hashes) == len(captures)
+            and primary_hashes.isdisjoint(item["sha256"] for item in supporting),
+            "Each case capture and recording needs distinct evidence.")
+    artifacts = captures + supporting
+    require(len({item["path"].casefold() for item in artifacts}) == len(artifacts),
+            "Use a distinct path for each evidence file.")
 
 
 def render(identity, plan, observed, review):
@@ -354,6 +359,7 @@ def add_commands(actions):
         action = actions.add_parser(command, help=help_text)
         action.set_defaults(proof_action=True)
         action.add_argument("name")
+        action.add_argument("--journey")
         if command == "attest":
             action.add_argument("case")
         if command != "report":
@@ -406,13 +412,21 @@ def run(args, folder, plan, fingerprint, source_hashes):
         current, _ = current_receipt(folder, case, fingerprint, source_hashes)
         require(current == receipt, f"{case} changed during proof review. Inspect the latest check.")
     markdown = render(identity, plan, observed, review)
-    report_name = f"{basename}.md"
+    final_bytes = encoded(dict(scope=identity, observations=bindings, review=review))
+    report_name = f"verified-{checksum(final_bytes)}.md"
     if args.action == "report":
-        require(file_at(folder, f"verification/{report_name}").read_bytes() == markdown,
+        try:
+            report = file_at(folder, f"verification/{report_name}")
+        except FileNotFoundError:
+            report_name = f"{basename}.md"
+            report = file_at(folder, f"verification/{report_name}")
+        require(report.read_bytes() == markdown,
                 "The saved Markdown report differs from the verified result.")
         print(markdown.decode("utf-8"))
     else:
+        # Publish the authority last. An interrupted draft's name includes the
+        # exact review, so a corrected review can retry the same observations.
         write(folder, report_name, markdown)
-        write(folder, f"{basename}.json", encoded(dict(scope=identity, observations=bindings, review=review)))
+        write(folder, f"{basename}.json", final_bytes)
     print(f"Verified {identity['journey']} revision {identity['revision']} | {folder / 'verification' / report_name}")
     return args.action == "finish"
