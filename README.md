@@ -126,7 +126,7 @@ On both Grill with Docs and Wayfinder, Lens uses the selected journey's decision
 
 After development approval, the harness uses [the ticket workflow](.agents/skills/lens-flow/references/tickets.md) to give PStack only ready work. The agent can publish or update issues through an authorized tracker connector and read back the links. Lens itself prepares drafts and validates references locally. Setup does not create remote issues or labels. Without a connector you can keep working locally.
 
-PStack must demonstrate each ticket through the real entry point and inspect the resulting state. Independent acceptance unlocks dependent tickets. Changes to the evidence can block them again. Lens rechecks the integrated journey against the approved behavior and recording before calling it verified.
+PStack must demonstrate each ticket through the real entry point and inspect the resulting state. Independent acceptance unlocks dependent tickets. Changes to the evidence can block them again. For a multi-ticket journey Lens requires a separate run of every case against the assembled change and an independent review of that recording.
 
 > $lens-flow Show me what's ready, what's blocked and the proof for each completed ticket.
 
@@ -166,6 +166,7 @@ Each topic has a local folder under `.lens/` in the target project. The agent ma
 | `work.yaml` and `delivery/<revision>/` inside a journey | Story and dependency definitions, generated `spec.md`, individual tickets, references and independent ticket acceptances |
 | `decision-review.json` and `brief.md` inside the scope | Independent decision review and the exact handoff |
 | `success.json`, `boundary.json` and `attempts/` | The latest command receipts and earlier attempts |
+| `integration/` inside a journey | Separate proof runs against the assembled change after all tickets are accepted |
 | `evidence/` and `verification/` | Observed effects, reviewed recording and revalidatable report |
 
 The notes stay out of Git here. They can contain personal ideas and command output. Avoid secrets. Use separate private checkouts for different people. Keep one writer per topic when changing decisions. The helper binds review and proof to the project path, topic and reviewed content. Moving a topic requires a new review. Use [the proof protocol](.agents/skills/lens-flow/references/proof.md) to see how the reviewer checks the recording, implementation and downstream behavior.

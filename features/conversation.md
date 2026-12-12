@@ -15,6 +15,16 @@ If the skill asks about product scope, answer “Several. Suggest the groups fro
 
 Check that the first draft contains four paths, the edit keeps three and the clarification names both products. There must be no map before explicit approval. Afterward, use another process to read `lens-repositories.json`. Confirm exactly three registrations and a single `ui-kit` with two product links. Compare all source hashes and inspect the Git index for private state. Preserve the recording, observed map and test results outside the disposable folders before cleanup.
 
+## Setup through tracker handoff
+
+In another empty Git Home Repo, install the archive, start a fresh harness and use the bundled setup skill. Keep provider access disabled for this fixture.
+
+> $setup-lens Start empty. Use Linear workspace orchard and team ENG. Map ready-for-agent to Ready. Keep GLOSSARY.md and docs/adr. Inherit the current session for PStack feature work and effort.
+
+Approve the empty selection alone. Verify that the registration file exists, that the workflow file is still absent and that the harness offers one workflow proposal. Check the proposal against the request. Approve it, reopen `lens-workflow.json` in a separate process and compare it with `workflow-verify`. The response should distinguish saved configuration from live tracker access.
+
+Run a separate delivery topic with one journey and two tickets. Use the [ticket scenarios](ticket_delivery.feature) for the other routing choices. Inspect `flow workflow` before planning. The approved stories, BDD coverage, tracker and model choices should match in the spec, tickets and handoff. With design review complete, preview the tracker and supply a simulated issue key from the wrong team. Confirm it fails, record an in-team fixture reference, then check that dispatch still requires development approval. After approval, verify the first dispatch contains that reference and only its own examples. Try the blocked ticket by name. Verify that rejection leaves no receipt. Keep the simulated review and issue keys clearly identified in the recording. Do not create real issues for this trial.
+
 ## Lens Flow
 
 Use an empty temporary project. Extract the archive from `python tools/package.py` at its root. Set `CODEX_HOME` and `BMAD_BRAINSTORMING_DIR` to nonexistent paths for the trial and prohibit external skill lookups. Run `uv run --no-project --python python --script .agents/skills/lens-flow/scripts/flow.py methods`. Give a fresh agent the absolute path of the extracted skill and this opening line.

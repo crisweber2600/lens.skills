@@ -14,6 +14,10 @@
 | Choice | Reason and trade-off |
 | --- | --- |
 | Keep three chat entry points for setup, flow and one-pass refresh | A user can start from a Home Repo or invoke maintenance directly. A scheduler can call the same operation without adding a background service. |
+| Bundle Matt Pocock's engineering setup and PStack model setup in the same conversation | One reviewed `lens-workflow.json` can hold Home Repo defaults and product exceptions. The harness applies supported settings locally and preserves existing project guidance. |
+| Keep local ticket drafts available without a provider account | The default is private Markdown. A configured tracker gets a preview with stable keys. An authorized harness handles external writes and rereads the results. A local reference check alone cannot confirm an issue exists. |
+| Separate story review, issue publication and development | A reviewed plan can be tracked before a user decides to build. A published issue grants no implementation authority. A changed ticket breakdown reopens design review. |
+| Unlock dependent tickets with current reviewed evidence | Rerunning prerequisite checks may invalidate downstream work. This costs extra runs when shared code changes and protects the final integrated claim. |
 | Use local Git history and structured, cited product evidence | No provider account is required. An agent or authorized integration has to obtain current PR, deployment and business evidence. A branch name or green build alone cannot establish deployment. |
 | Keep the shared map and wiki reviewable in Git | Separate checkouts need synchronization. A local result makes no claim about someone else's checkout. |
 | Scope delivery by journey and its prerequisite decisions | An approved slice can proceed while unrelated work stays open. Changing a prerequisite requires reviewing the affected scope again. |

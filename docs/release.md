@@ -8,7 +8,8 @@ A new plan needs a named journey before development. Lens retains earlier answer
 
 ```mermaid
 flowchart TD
-    Start[Read current code, wiki and planned work] --> Interview[Brainstorm and use Grill with Docs]
+    Setup[Choose project trackers, docs and PStack roles] --> Start[Read current code, wiki and planned work]
+    Start --> Interview[Brainstorm and use Grill with Docs]
     Interview --> Map{Useful dependencies?}
     Map -->|Offer Wayfinder and retain answers| Choice[Agree on a prototype approach]
     Map -->|Keep the interview simple| Choice
@@ -16,21 +17,27 @@ flowchart TD
     Try -->|Feedback| Revise[Save inputs and revise the affected step]
     Revise --> Try
     Try -->|Journey, logic and examples approved| Architecture[Review the implementation proposal]
-    Architecture -->|Approved| Review[Independent design review]
-    Review -->|User authorizes the build| Build[PStack implements the approved scope]
+    Architecture -->|Approved| Stories[Agree on stories and ticket dependencies]
+    Stories --> Review[Independent design review]
+    Review -->|User authorizes the build| Build[PStack implements a ready ticket]
     Build --> Evidence{Observed result matches?}
     Evidence -->|Repair within scope| Build
     Evidence -->|Decision needed| Try
-    Evidence -->|Independent verification passes| Refresh[Refresh local knowledge and keep proof]
+    Evidence -->|Ticket accepted| More{More tickets?}
+    More -->|Yes| Build
+    More -->|No| Integrated[Review the full journey and recording]
+    Integrated -->|Verified| Refresh[Refresh local knowledge and keep proof]
 ```
 
 ## Release checks
 
-The Windows release trial used Python 3.12, Git, PyYAML 6 and a coding harness without profile methods. The archive contained 69 allowlisted files. The test suite passed 60 tests and 54 executable BDD scenarios covering 287 steps. Eight integrated cases were reviewed against the approved brief and independently revalidated.
+The Windows trials used Python 3.12, Git, PyYAML 6 and a coding harness without profile methods. The current archive contains 76 allowlisted files. Run the [verification commands](../README.md#verify-a-change) to check a fresh build. The original eight journey cases and subsequent tracker trials used separate disposable workspaces.
 
 | What the trial challenged | Observed behavior |
 | --- | --- |
 | A shared repository and an edited selection | The approved map kept one checkout and both product links. An independent read detected a deliberately faulty implementation. |
+| Project settings through dispatch | A clean installation retained the selected team, label vocabulary, domain docs and PStack defaults. Provider references were simulated. |
+| A blocked ticket and a changed capture | The dependent ticket stayed blocked until independent acceptance. A changed capture blocked it again and prevented an earlier integrated report from passing. |
 | Returning after a source or prototype change | The previous step and mock inputs remained available. An unrelated answer stayed settled when a prerequisite changed. |
 | An unauthorized interaction | A revised prototype or contradictory boundary scenario blocked the old handoff. |
 | False success and competing checks | The readback caught a false save. A later failure stayed current when an older successful check finished. |
@@ -40,6 +47,7 @@ The Windows release trial used Python 3.12, Git, PyYAML 6 and a coding harness w
 ## Rollout boundaries
 
 - The Git trials ran against disposable local repositories on Windows. Release records were simulated and clone transport was isolated. Test the first authenticated checkout and deployment feed in a controlled project before relying on them.
+- Tracker trials covered local Markdown, GitHub, GitLab, Linear and custom routing. They used local previews and fixture links. No remote issues or labels were created. Validate access and read back the intended destination when connecting a real tracker.
 - A stock offline installation needs Git, Python 3.11+ and PyYAML 6 available in advance. The host provides the agent, image generation, recording and independent review capabilities.
 - Keep private sessions on a trusted filesystem with normal file locking, atomic replacement and hard link support. Give each person a private checkout. Git carries shared maps and wiki changes. Coordinate simultaneous edits to one topic.
 - Treat the wiki as current only to the inspected revisions and reviewed inputs. The one-shot helper uses local `main` and does not poll an external provider. No publication or schedule is part of installation.
