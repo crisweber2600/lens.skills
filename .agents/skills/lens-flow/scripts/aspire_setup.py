@@ -30,7 +30,7 @@ def _environment(profile, excluded=()):
         environment[name] = str(profile)
     environment.update(
         ASPIRE_HOME=str(profile / ".aspire"),
-        ASPIRE_TELEMETRY_OPTOUT="true",
+        ASPIRE_CLI_TELEMETRY_OPTOUT="true",
         DOTNET_CLI_TELEMETRY_OPTOUT="true",
         GIT_CONFIG_NOSYSTEM="1",
         GIT_CONFIG_GLOBAL=os.devnull,
@@ -192,7 +192,7 @@ def _agent_init(cli, folder, excluded):
         # Legacy Aspire's Standard destination also writes to the OS user profile.
         # Its GitHub skill location is explicitly workspace-only.
         _check(_command([*command, "--workspace-root", workspace, "--non-interactive",
-                         "--skill-locations", "github"], workspace, env),
+                         "--skill-locations", "github", "--skills", ",".join((*SKILLS, "aspireify"))], workspace, env),
                "Aspire agent init")
         return workspace / ".github/skills", "Aspire agent init staged the workflow skills."
     if {"--agents", "--scope", "--skills", "--non-interactive"} <= flags:
@@ -220,7 +220,23 @@ def _complete_skill(path):
     if not path.is_dir() or _is_link(path):
         return False
     skill_file = path / "SKILL.md"
-    return skill_file.is_file() and not _is_link(skill_file) and skill_file.stat().st_size > 0
+    if not skill_file.is_file() or _is_link(skill_file):
+        return False
+    text = skill_file.read_text("utf-8-sig")
+    if not text.strip():
+        return False
+    # An interrupted copy may have the entry point but none of its local references.
+    for name in re.findall(r"\]\((?:\./)?((?:references|scripts|assets)/[\w./-]+)(?:#[^)]*)?\)", text):
+        asset = path
+        for part in name.split("/"):
+            if part in ("", ".", ".."):
+                return False
+            asset = asset / part
+            if not asset.exists() or _is_link(asset):
+                return False
+        if not asset.is_file() or asset.stat().st_size == 0:
+            return False
+    return True
 
 
 def _publish(home, source, added, preserved):

@@ -40,7 +40,8 @@ class AspireSetupTests(unittest.TestCase):
                 if args[-1] == "--help":
                     return subprocess.CompletedProcess(args, 0, "--skill-locations --skills --workspace-root --non-interactive", "")
                 self.assertEqual(args[1:], ["agent", "init", "--workspace-root", cwd,
-                                           "--non-interactive", "--skill-locations", "github"])
+                                           "--non-interactive", "--skill-locations", "github", "--skills",
+                                           ",".join((*aspire_setup.SKILLS, "aspireify"))])
                 self.stage(cwd / ".github/skills", (*aspire_setup.SKILLS, "playwright-cli"))
                 return subprocess.CompletedProcess(args, 0, "", "")
 
@@ -147,6 +148,20 @@ class AspireSetupTests(unittest.TestCase):
             aspire_setup._publish(self.home, source, [], preserved)
         self.assertEqual(list(existing.iterdir()), [])
         self.assertEqual(preserved, [".agents/skills/aspire"])
+
+    def test_partial_skill_with_missing_local_references_is_not_ready(self):
+        source = self.root / "source"
+        self.stage(source)
+        local = self.home / aspire_setup.SKILL_DIR / "aspire"
+        local.mkdir(parents=True)
+        header = "[Required](references/guide.md#install)"
+        (local / "SKILL.md").write_text(header, "utf-8")
+        with self.assertRaisesRegex(RuntimeError, "incomplete"):
+            aspire_setup._publish(self.home, source, [], [])
+        self.assertEqual((local / "SKILL.md").read_text("utf-8"), header)
+        (local / "references").mkdir()
+        (local / "references/guide.md").write_text("# Install", "utf-8")
+        self.assertTrue(aspire_setup._complete_skill(local))
 
     def test_publish_rejects_a_redirected_skill_root(self):
         source = self.root / "source"
