@@ -15,6 +15,14 @@ If the skill asks about product scope, answer “Several. Suggest the groups fro
 
 Check that the first draft contains four paths, the edit keeps three and the clarification names both products. There must be no map before explicit approval. Afterward, use another process to read `lens-repositories.json`. Confirm exactly three registrations and a single `ui-kit` with two product links. Compare all source hashes and inspect the Git index for private state. Preserve the recording, observed map and test results outside the disposable folders before cleanup.
 
+## Wiki and polyglot service discovery
+
+Install the archive into a disposable Git Home Repo. Use an adjacent checkout with a real local `main`, a test, a glossary, a decision and a README claim that contradicts the code. Ask `$setup-lens` to register the checkout for one product and keep tracking local. Approve registration, inspect the wiki and approve the workflow separately. Check that the agent catches the contradiction, cites files and distinguishes static inspection from test execution.
+
+Add a second checkout for that product using the same skill. Give it a Node.js caller and a Python API using an injected HTTP endpoint. Ask for the simplest local service discovery proposal. After registration, check that setup prepared the project-local Aspire skills, researched both runtimes and retained the original workflow and wiki sources. Verify the proposal describes the direction of the call, the startup commands and the ports. Confirm that there is no generated host before approval.
+
+Approve only the proposed AppHost. Reopen the generated manifest and the product diagram from a fresh process. Compare the original source checkouts with their initial contents. Separately, in a trusted local fixture, bind the checkout roots with `apphost-env`, run the host and request the caller. Check the HTTP status and the API's response body, then stop the host. Keep installation and network checks isolated from the offline suite.
+
 ## Setup through tracker handoff
 
 In another empty Git Home Repo, install the archive, start a fresh harness and use the bundled setup skill. Keep provider access disabled for this fixture.

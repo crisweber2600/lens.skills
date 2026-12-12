@@ -53,7 +53,7 @@ Enter these prompts in **chat**. You can use your own idea and pause after any s
 
 | Skill | When to use it |
 | --- | --- |
-| `$setup-lens` | Register checkouts, then configure issue tracking, domain docs and PStack in the same conversation. |
+| `$setup-lens` | Register checkouts, build the wiki, prepare Aspire where applicable, and configure issue tracking and PStack. |
 | `$lens-flow` | Brainstorm, plan, prototype, build, verify or resume a named topic. |
 | `$lens-refresh` | Update the wiki from code and reviewed evidence. |
 
@@ -99,7 +99,36 @@ Only an explicit approval of the current draft saves registrations. Lens reopens
 
 Discovery uses Git metadata, folder structure and local `package.json` file dependencies as clues. Folder scans skip hidden directories, linked paths and dependency trees. You can give Lens explicit checkout paths and HTTPS or SSH Git URLs. Supply likely local paths to find matching checkouts. Lens shows you the reuse choice or a proposed clone destination before you approve. Keep credentials out of URLs. HTTPS cloning uses isolated Git configuration with redirects disabled. Use an existing checkout or configured SSH access for a private source.
 
-Setup refreshes the [Home Repo wiki](.agents/skills/lens-flow/references/wiki.md). Existing instructions, skills and documentation stay in place. Lens proposes a migration separately and asks before copying material.
+### Build the wiki and add repositories
+
+Setup creates [the wiki](.agents/skills/lens-flow/references/wiki.md) at `wiki/README.md`, even for an empty Home Repo. To add a checkout later, use the same skill from the same Home Repo.
+
+> $setup-lens Add ../Payments to Storefront. Keep our current workflow settings.
+
+Each approved addition updates the index. The harness reads the affected code on local `main` and completes the source reviews. It combines [BMad repository documentation](.agents/skills/lens-flow/methods/bmad/document-repositories/METHOD.md), [Matt Pocock's writing for agents](.agents/skills/lens-flow/methods/pocock/writing-for-agents/METHOD.md) and [PStack technical writing](.agents/skills/lens-flow/methods/pstack/technical-writing/METHOD.md). Open a repository page for entry points, data flow and verification. Open the product page for domain terms, decisions, dependencies and unresolved questions. Each review cites the relevant revision and files.
+
+The command-line helper alone creates the index and lists pending reviews. The harness supplies the written analysis. Setup reports missing evidence or edited pages and preserves existing checkouts. Keep durable corrections in `wiki/sources/` or the project's source documents. Migrations need separate approval.
+
+### Use Aspire across languages
+
+> $setup-lens Check the services for Storefront, look up relevant Aspire integrations and propose a Home Repo AppHost.
+
+When setup finds application services or an existing AppHost, it checks the CLI, runs the [official installer](https://aspire.dev/get-started/install-cli/) for the current user if missing, and stages [`aspire agent init`](https://aspire.dev/reference/cli/commands/aspire-agent-init/) in an isolated workspace. It adds Aspire skills under `.agents/skills/` in the Home Repo and preserves existing skills. Setup uses the CLI's full path and leaves your shell profile unchanged. A fresh install needs network access. You can ask to defer Aspire when working offline. Registration and wiki review can proceed independently.
+
+Lens checks for .NET, JavaScript and TypeScript, Python, Go, Java, Rust, Dockerfiles and other executable workloads. It [researches integrations](.agents/skills/lens-flow/references/aspire-integrations.md) for the actual runtimes and dependencies, including Community Toolkit options. A detected manifest is a clue. Lens confirms the launch command and which service calls which before proposing changes.
+
+Once approved, the [AppHost](.agents/skills/lens-flow/references/apphosts.md) lives under `aspire/<name>/` in the Home Repo. Product pages diagram its configured references. The built-in C# generator requires the .NET 10 SDK to build the host, even for a Python and Node.js pair. Existing hosts and specialized integrations get their own proposal. Each service keeps its own runtime. Registration leaves applications stopped and installs no integration packages.
+
+For a retry, an older Home Repo or a manual catalog lookup, run these commands at the Home Repo root.
+
+```powershell
+$setup = ".agents/skills/lens-flow/scripts/setup_lens.py"
+python -B $setup aspire-setup
+python -B $setup apphost-candidates
+python -B $setup aspire-search redis --language python
+```
+
+To defer tool installation for a registration, place `--skip-aspire` before `approve` or `resume`. Use `aspire-setup` when ready. Ordinary wiki refreshes and verification never install tools.
 
 If the harness hasn't refreshed its skill list, point it to [Setup Lens](.agents/skills/setup-lens/SKILL.md).
 
@@ -182,4 +211,4 @@ uv run --no-project --python python --with pyyaml python -B -m unittest discover
 uv run --no-project --python python --with behave --with pyyaml python -B -m behave
 ```
 
-Then run the [conversation trials](features/conversation.md). The [setup scenarios](features/setup.feature) check discovery, editing and approval. The [ticket scenarios](features/ticket_delivery.feature) exercise all five tracker configurations through PStack dispatch. The [recovery scenarios](features/recovery.feature) interrupt a real save and introduce competing edits. A passing command cannot tell you whether the agent listened.
+Then run the [conversation trials](features/conversation.md). The [setup scenarios](features/setup.feature) check discovery, editing and approval. The [wiki scenarios](features/wiki_onboarding.feature) check initial setup and additions. The [ticket scenarios](features/ticket_delivery.feature) exercise all five tracker configurations through PStack dispatch. The [recovery scenarios](features/recovery.feature) interrupt a real save and introduce competing edits. A passing command cannot tell you whether the agent listened.
