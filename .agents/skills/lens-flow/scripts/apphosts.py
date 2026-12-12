@@ -267,7 +267,7 @@ def current(target, product=None):
         return None, None
     require(target.is_dir(), "This AppHost location is already in use.")
     path = local(target / MANIFEST)
-    require(path.is_file(), "This AppHost has no Lens manifest. Preserve it and choose a different name.")
+    require(path.is_file(), "This AppHost has no Lens manifest. Preserve it and review its existing wiring.")
     raw = path.read_bytes()
     manifest = json.loads(raw, object_pairs_hook=unique_fields)
     if product is not None and isinstance(manifest, dict) and manifest.get("product") != product:
@@ -281,7 +281,7 @@ def current(target, product=None):
             and all("kind" not in service for service in manifest["services"].values())):
             continue
         require(content == expected,
-                "This AppHost contains existing or edited files. Preserve it and choose a different name.")
+                "This AppHost contains existing or edited files. Preserve it and review its existing wiring.")
     return digest(raw), manifest
 
 
@@ -329,6 +329,43 @@ def managed(home, product):
             check_product(home / "lens-repositories.json", manifest)
             hosts.append(manifest)
     return hosts
+
+
+def native_host_present(home):
+    """Unassigned native hosts require review before creating a second host."""
+    root = local(home / "aspire")
+    folders = [home]
+    if root.is_dir():
+        folders.append(root)
+        for entry in root.iterdir():
+            if entry.is_dir() and not (local(entry) / MANIFEST).exists():
+                folders.append(entry)
+    markers = {"aspire.config.json", "apphost.cs", "apphost.go", "apphost.mts", "apphost.ts",
+               "apphost.csproj"}
+    return any(entry.name.casefold() in markers or entry.name.casefold().endswith(".apphost.csproj")
+               for folder in folders for entry in folder.iterdir())
+
+
+def wiring_workflow(home, product, candidates, checkouts, members):
+    """Prepare the product's local skill handoff. Only the harness can run a skill."""
+    from aspire_setup import aspireify_available
+    from polyglot import is_application_path
+
+    workflow = {"product": product, "managed": [],
+                "unavailable": sorted(members.keys() - checkouts.keys())}
+    try:
+        hosts = managed(home, product)
+        native = not hosts and candidates["applicable"] and native_host_present(home)
+    except (OSError, ValueError, RuntimeError, KeyError, TypeError):
+        return dict(workflow, action="inspect", reason="Preserve the existing AppHost and review its files before wiring.")
+    if hosts:
+        return dict(workflow, action="extend", managed=[host["name"] for host in hosts])
+    if not candidates["applicable"]:
+        return dict(workflow, action="inspect" if candidates["services"] or workflow["unavailable"] else "skip")
+    existing = native or any(is_application_path(host) for host in candidates["existing"])
+    action = "review-existing" if existing else "wire"
+    return dict(workflow, action=action, skill="aspireify", path=".agents/skills/aspireify/SKILL.md",
+                available=aspireify_available(home))
 
 
 def evidence(manifest, checkouts, candidates, members):

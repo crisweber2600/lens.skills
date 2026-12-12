@@ -1,6 +1,6 @@
 ---
 name: setup-lens
-description: "Set up a Lens Home Repo or add repositories. Build the wiki with BMad, Matt Pocock and PStack. Configure trackers and offer Home Repo Aspire AppHosts for services."
+description: "Set up a Lens Home Repo or add repositories. Build the wiki with BMad, Matt Pocock and PStack. Configure trackers and use Aspireify to wire Home Repo AppHosts for existing applications."
 ---
 
 # Setup Lens
@@ -43,8 +43,9 @@ On initial setup and each addition, review `wiki.apphosts`, the selected product
 
 1. When presenting registration, mention that service setup checks the Aspire CLI, installs it for the user if absent and prepares project-local Aspire skills. For offline, explicitly deferred or inapplicable setups use `--skip-aspire` **before** `approve` or `resume`.
 2. `approve` and `resume` automatically prepare Aspire on service or AppHost evidence (`applicable`). Read `aspire.status` on that response. If interrupted, missing on a known application, or adding Aspire to an older Home Repo, run `aspire-setup` yourself. It uses the official installer if needed and stages `aspire agent init` in isolation. Verify `ready` and reopen the local skills. Explain an unsupported CLI or incomplete install and keep the registration and documentation intact. `verify` and background refresh never install software.
-3. Follow [Research Aspire integrations](../lens-flow/references/aspire-integrations.md). For each confirmed workload and dependency, deduplicate relevant `lookups` and use `aspire-search QUERY [--language LANGUAGE]`. Look beyond the hints for integrations, extensions and OpenTelemetry support. Use public technology names only. Keep private names, paths and source out of queries. When offline, label the guidance unverified and preserve the lookup as pending.
-4. Check startup conventions, language support and who consumes each endpoint. When orchestration helps, use the [AppHost guide](../lens-flow/references/apphosts.md) to propose a Home Repo host or an additive change. Explain the compatible options and tradeoffs. Preserve existing hosts. Registration never authorizes changing a host, installing integration packages, running project scripts, launching services or deploying.
+3. Run `apphost-candidates --product PRODUCT` for each affected product. Check the [AppHost guide](../lens-flow/references/apphosts.md) and `workflow`. An existing application is brownfield even if its Home Repo is brand new. For an existing app needing its first host or an unwired skeleton, **invoke the Home Repo's `$aspireify`**. Read `.agents/skills/aspireify/SKILL.md` directly and follow its scan, proposal, wiring and validation steps in this conversation. If missing, use `aspire-setup` and recheck. When deferred or unavailable, keep wiring pending. Never substitute a global skill or silently use the generic scaffold.
+4. During Aspireify's scan, [research Aspire integrations](../lens-flow/references/aspire-integrations.md). For each confirmed workload and dependency, deduplicate relevant `lookups` and use `aspire-search QUERY [--language LANGUAGE]`. Look beyond the hints for integrations, extensions and OpenTelemetry support. Use public technology names only. Keep private names, paths and source out of queries. When offline, label the guidance unverified and preserve the lookup as pending.
+5. Present one graph with the existing launch commands, references and tradeoffs. After approval, use Aspireify to wire the agreed graph under `aspire/` in the Home Repo. If a host already connects the services, reuse it and propose only missing connections. Registration never authorizes changing a host, installing integration packages, running project scripts, launching services or deploying.
 
 ## Configure the project workflow
 

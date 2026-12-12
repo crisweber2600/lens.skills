@@ -17,9 +17,11 @@ Feature: Build the Home Repo wiki during setup
     Then setup queues only the added checkout and its product for review
     And the reviewed documentation remains in its original pages
 
-  Scenario: Review a polyglot AppHost while working offline
+  Scenario: Use project-local Aspireify for an existing polyglot app and reuse its approved host
     When I register a Node caller and Python API with Aspire installation deferred
     Then setup lists both workloads and public extension queries without installing agent skills
+    When I make the Aspireify skill available in the Home Repo
+    Then setup routes the existing application to the local Aspireify skill
     When I propose one Home Repo AppHost with the caller referencing the API
     Then no AppHost or service reference is published before approval
     When I approve the exact AppHost proposal

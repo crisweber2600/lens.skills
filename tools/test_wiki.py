@@ -174,9 +174,20 @@ class WikiTest(unittest.TestCase):
         self.assertEqual(1, len(result["wiki"]["apphosts"]["existing"]))
         self.assertFalse(result["wiki"]["apphosts"]["applicable"])
         self.assertNotIn("aspire", result)
+        scoped = self.cli("setup_lens.py", "apphost-candidates", "--product", "Alpha")
+        self.assertEqual("inspect", scoped["workflow"]["action"])
+        self.assertNotIn("skill", scoped["workflow"])
         self.commit("serve", {"web/package.json": '{"scripts":{"start":"node ./index.js"}}',
                               "web/index.js": "require('http').createServer().listen(8080)"})
         self.assertTrue(self.cli("setup_lens.py", "apphost-candidates")["applicable"])
+        route = self.cli("setup_lens.py", "apphost-candidates", "--product", "Alpha")["workflow"]
+        self.assertEqual("wire", route["action"])
+        native = self.home / "aspire" / "existing" / "apphost.mts"
+        native.parent.mkdir(parents=True)
+        native.write_text("const builder = await createBuilder()", "utf-8")
+        route = self.cli("setup_lens.py", "apphost-candidates", "--product", "Alpha")["workflow"]
+        self.assertEqual("review-existing", route["action"])
+        self.assertEqual("const builder = await createBuilder()", native.read_text("utf-8"))
 
     def test_polyglot_discovery_uses_committed_code_and_public_lookup_terms(self):
         self.commit("services", {
@@ -200,6 +211,9 @@ class WikiTest(unittest.TestCase):
         self.assertCountEqual([s["kind"] for s in candidates["services"]],
                               ["node", "python", "python", "java", "go", "rust", "container", "executable"])
         self.assertEqual(["local/apphost.mts"], [s["path"] for s in candidates["existing"]])
+        scoped = self.cli("setup_lens.py", "apphost-candidates", "--product", "alpha")
+        self.assertEqual("review-existing", scoped["workflow"]["action"])
+        self.assertFalse(scoped["workflow"]["available"])
         queries = {row["path"]: row["queries"] for row in candidates["lookups"]}
         self.assertEqual(["javascript", "redis"], queries["web/package.json"])
         self.assertEqual(["postgres", "python"], queries["api/pyproject.toml"])
@@ -228,6 +242,15 @@ class WikiTest(unittest.TestCase):
         outcome = self.cli("setup_lens.py", "--skip-aspire", "approve", added["revision"])
         candidates = outcome["wiki"]["apphosts"]["services"]
         self.assertEqual(2, len(candidates))
+        alpha = self.cli("setup_lens.py", "apphost-candidates", "--product", "Alpha")
+        beta = self.cli("setup_lens.py", "apphost-candidates", "--product", self.products["Beta"])
+        self.assertEqual("extend", alpha["workflow"]["action"])
+        self.assertEqual(["dev"], alpha["workflow"]["managed"])
+        self.assertEqual("wire", beta["workflow"]["action"])
+        self.assertEqual([], beta["workflow"]["managed"])
+        self.assertEqual("aspireify", beta["workflow"]["skill"])
+        self.assertEqual(["Api.csproj"], [s["path"] for s in beta["services"]])
+        self.assertEqual([], beta["lookups"])
         client_service, = (item for item in candidates if item["path"] == "package.json")
         client_service["launch"] = {"executable": "node", "args": ["server.js"]}
         updated = dict(first, services={"web": client_service}, references={"web": ["api"]})
@@ -243,6 +266,13 @@ class WikiTest(unittest.TestCase):
         self.assertEqual([], self.refresh()["changed"])
         self.assertFalse(self.git(client, "status", "--short"))
         self.assertFalse(self.git(self.repo, "status", "--short"))
+        program = self.home / "aspire/dev/Program.cs"
+        edited = program.read_bytes() + b"// User changes\n"
+        program.write_bytes(edited)
+        route = self.cli("setup_lens.py", "apphost-candidates", "--product", "Alpha")["workflow"]
+        self.assertEqual("inspect", route["action"])
+        self.assertIn("Preserve", route["reason"])
+        self.assertEqual(edited, program.read_bytes())
 
     def test_explicit_hidden_checkout_and_scanned_linked_worktree(self):
         hidden = self.root / ".hidden"

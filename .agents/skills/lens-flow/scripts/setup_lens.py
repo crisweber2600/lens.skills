@@ -10,7 +10,7 @@ sys.dont_write_bytecode = True
 from bundle import check_setup_install
 from inventory import discover
 from registration import Registration, locked, require, unique_fields
-from refresh import after_setup
+from refresh import after_setup, product_id
 from remotes import collect_sources, git_url
 from workflow_settings import setup_workflow
 
@@ -126,12 +126,17 @@ def run(args):
             require(isinstance(records, (dict, list)), "Provide cited reviews as a JSON object or array.")
             return after_setup(home, {"status": "recorded"}, documents=records if isinstance(records, list) else [records])
         if args.action.startswith("apphost-"):
-            from apphosts import run_apphosts
+            from apphosts import run_apphosts, wiring_workflow
             from wiki import _bindings, _checkouts
 
             warnings = []
             _, mapping = manager.base()
             members = {item["id"]: item for item in mapping["repositories"]}
+            product = None
+            if args.action == "apphost-candidates" and args.product is not None:
+                require(args.product.strip(), "Choose a registered product.")
+                product = product_id(home, args.product)
+                members = {key: item for key, item in members.items() if product in item["products"]}
             checkouts = _checkouts(members, _bindings(home, warnings.append), warnings.append)
             if args.action == "apphost-env":
                 from apphosts import environment_for
@@ -139,6 +144,8 @@ def run(args):
                 return environment_for(home, args.name, checkouts)
             settings = read_json(args.settings) if args.action == "apphost-propose" else None
             result = run_apphosts(manager, args.action, checkouts, settings, getattr(args, "revision", None))
+            if product:
+                result["workflow"] = wiring_workflow(home, product, result, checkouts, members)
             if args.action == "apphost-approve":
                 return after_setup(home, result)
             if warnings:
@@ -195,6 +202,8 @@ def run(args):
             import aspire_setup
 
             result["aspire"] = {"status": "deferred"} if args.skip_aspire else aspire_setup.run(home)
+            if result["aspire"]["status"] == "ready":
+                result["aspire"]["next"] = "apphost-candidates --product PRODUCT"
     return result
 
 
@@ -206,7 +215,8 @@ def main():
     actions.add_parser("scan").add_argument("folder")
     actions.add_parser("sources").add_argument("sources", help="JSON object, or - for standard input")
     actions.add_parser("document").add_argument("records", help="Cited source review(s), or - for standard input")
-    actions.add_parser("apphost-candidates")
+    actions.add_parser("apphost-candidates").add_argument(
+        "--product", help="Scope discovery and the Aspireify handoff to this product name or ID.")
     actions.add_parser("aspire-setup", help="Ensure the Aspire CLI and project-local agent skills are available.")
     catalog = actions.add_parser("aspire-search", help="Research a public integration or workload.")
     catalog.add_argument("query")

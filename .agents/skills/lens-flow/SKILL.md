@@ -23,6 +23,8 @@ Run `flow methods` when starting or resuming. Read the local method files linked
 
 **Grill with Docs is the default** for planning and for every decision interview, including inside a Wayfinder map. Always use [the bundled pair](methods/pocock/grill-with-docs/METHOD.md). Use Wayfinder when the user chooses it or resumes an existing map.
 
+For brownfield AppHost wiring, follow [Setup Lens](../setup-lens/SKILL.md#prepare-aspire-when-applicable) into the Aspireify skill it installs in the selected Home Repo. Keep this integration local to that Home Repo.
+
 After starting or resuming a topic, run `flow workflow <slug>` privately. Read the resolved product's tracker instructions, glossary and decisions before discovery. Honor its PStack role choices during delegation. When setting up conventions, follow [Setup Lens](../setup-lens/SKILL.md) and its bundled Matt Pocock and PStack methods. Keep the setup topic separate from new delivery topics.
 
 ## Check which requirements fit

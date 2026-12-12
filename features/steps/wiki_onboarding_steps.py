@@ -236,6 +236,32 @@ def check_discovery(ctx):
     ctx.services = {row["kind"]: row for row in data["services"]}
     assert ctx.services.keys() == {"node", "python"}
     assert not list((ctx.setup_scope[0] / ".agents/skills").glob("aspire*"))
+    workflow = setup(ctx, "apphost-candidates", "--product", "Dispatch")["workflow"]
+    assert workflow["action"] == "wire" and workflow["skill"] == "aspireify"
+    assert workflow["available"] is False and workflow["product"] == ctx.service_product
+
+
+@when("I make the Aspireify skill available in the Home Repo")
+def local_aspireify(ctx):
+    # A local fixture exercises dispatch offline. The conversation trial runs the real skill.
+    skill = ctx.setup_scope[0] / ".agents/skills/aspireify/SKILL.md"
+    guides = skill.parent / "references"
+    guides.mkdir(parents=True)
+    steps = {"scan-and-propose": "Inspect the service endpoints.", "apphost-wiring": "Apply the agreed graph.",
+             "validation": "Confirm service discovery."}
+    links = []
+    for name, content in steps.items():
+        (guides / f"{name}.md").write_text(content, "utf-8")
+        links.append(f"[{name}](references/{name}.md)")
+    skill.write_text("---\nname: aspireify\n---\n# Aspireify\nFollow " + ", ".join(links), "utf-8")
+
+
+@then("setup routes the existing application to the local Aspireify skill")
+def check_aspireify(ctx):
+    workflow = setup(ctx, "apphost-candidates", "--product", ctx.service_product)["workflow"]
+    assert workflow["available"] and workflow["action"] == "wire"
+    assert workflow["skill"] == "aspireify" and workflow["path"] == ".agents/skills/aspireify/SKILL.md"
+    assert not ctx.host_dir.exists()
 
 
 @when("I propose one Home Repo AppHost with the caller referencing the API")
@@ -266,6 +292,8 @@ def check_service_graph(ctx):
     assert json.dumps(str(ctx.service_checkout))[1:-1] not in manifest
     page = ctx.service_page.read_text("utf-8")
     assert "../../aspire/dev/AppHost.csproj" in page and '["web"] --> s0["api"]' in page
+    workflow = setup(ctx, "apphost-candidates", "--product", "Dispatch")["workflow"]
+    assert workflow["action"] == "extend" and workflow["managed"] == ["dev"]
 
 
 @then("the service paths resolve privately without changing the source checkout")
