@@ -1,0 +1,125 @@
+"""Run one local discovery pass. This module never starts a scheduler."""
+
+import argparse
+from contextlib import contextmanager
+import json
+import os
+from pathlib import Path
+import sys
+
+sys.dont_write_bytecode = True
+from registration import local, private_dir, protect, read_map, require, store
+
+
+@contextmanager
+def exclusive(folder):
+    with local(folder / "refresh.lock").open("a+b") as lock:
+        if os.name == "nt":
+            import msvcrt
+            lock.seek(0)
+            msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield
+
+
+def product_id(home, product=None):
+    _, data = read_map(home / "lens-repositories.json")
+    products = data["products"]
+    if product:
+        if product in products:
+            return product
+        matches = [key for key, label in products.items() if label.casefold() == product.casefold()]
+        require(len(matches) == 1, "Choose a product registered in this Home Repo.")
+        return matches[0]
+    return next(iter(products)) if len(products) == 1 else None
+
+
+def once(home, product=None):
+    import wiki
+    require(local(home / "lens-repositories.json").is_file(), "Run Setup Lens in this Home Repo first.")
+    state = private_dir(private_dir(home, ".lens"), ".refresh")
+    protect(state)
+    with exclusive(state):
+        # Pending items are scoped to the product, never copied from a topic.
+        selected = product_id(home, product) if product else None
+        result = wiki.refresh(home, product=selected)
+        pending = local(state / "pending.json")
+        old = json.loads(pending.read_bytes()) if pending.exists() else {}
+        new = dict(old) if selected else {}
+        if selected:
+            new.pop(selected, None)
+        for finding in result["findings"]:
+            key = product_id(home, finding["product"])
+            require(key is not None and (not selected or key == selected), "Invalid wiki finding scope.")
+            bucket = new.setdefault(key, [])
+            if finding not in bucket:
+                bucket.append(finding)
+        if new != old:
+            store(pending, new)
+        result["pending"] = new
+        return result
+
+
+def after_setup(home):
+    try:
+        return once(home)["warnings"]
+    except (ImportError, OSError, ValueError, KeyError, TypeError, RuntimeError) as error:
+        return [f"Registration saved. Wiki refresh remains open. {error}"]
+
+
+def session_refresh(home, folder, product=None):
+    """Keep status usable offline. Never claim freshness when a provider fails."""
+    if not (home / "lens-repositories.json").exists():
+        require(not product, "Set up the Home Repo before choosing a product.")
+        return
+    binding = local(folder.resolve() / "product.json")
+    if binding.exists():
+        saved = json.loads(binding.read_bytes())
+        require(saved["home"] == str(home) and saved["topic"] == folder.name,
+                "This product binding belongs to another topic or location.")
+        if product:
+            require(product_id(home, product) == saved["product"], "This topic already belongs to a different product.")
+        product = saved["product"]
+    try:
+        key = product_id(home, product)
+        if key and not binding.exists():
+            store(binding, {"product": key, "home": str(home), "topic": folder.name})
+        result = once(home, key)
+        for warning in result["warnings"]:
+            print("Wiki:", warning, file=sys.stderr)
+        for finding in result["pending"].get(key, []):
+            print(f"Wiki {finding['kind']}: {finding['message']}", file=sys.stderr)
+    except (ImportError, ValueError, OSError, KeyError, TypeError, RuntimeError) as error:
+        print(f"Wiki refresh incomplete. {error}", file=sys.stderr)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--product", help="Registered product name or ID")
+    parser.add_argument("--unattended", action="store_true", help="Keep findings for the next relevant topic")
+    parser.add_argument("--json", action="store_true")
+    args = parser.parse_args()
+    result = once(Path.cwd().resolve(), args.product)
+    result.pop("pending")
+    if args.unattended:
+        result["findings"] = []
+    if args.json:
+        print(json.dumps(result, ensure_ascii=False))
+    elif not args.unattended:
+        print(f"Wiki refresh · {len(result['changed'])} changed")
+        for finding in result["findings"]:
+            print(finding["message"])
+    if not args.json:
+        for warning in result["warnings"]:
+            print(warning, file=sys.stderr)
+    return 2 if result["warnings"] else 0
+
+
+if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8")
+    try:
+        sys.exit(main())
+    except (OSError, ValueError, KeyError, TypeError, RuntimeError, ImportError) as error:
+        sys.exit(f"Lens refresh failed. {error}")

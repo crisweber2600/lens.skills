@@ -70,8 +70,9 @@ class RegistrationTest(unittest.TestCase):
         rules.write_text("*.log\n", encoding="utf8")
         self.command("approve", self.seed())
         self.git(self.home, "add", "-A")
+        product, = json.loads(self.map.read_bytes())["products"]
         self.assertCountEqual(self.git(self.home, "ls-files").splitlines(),
-                              [".lens/.gitignore", self.map.name])
+                              [".lens/.gitignore", self.map.name, "wiki/README.md", f"wiki/products/{product}.md"])
         self.assertEqual(rules.read_text(encoding="utf8"), "*.log\n")
 
     def test_duplicate_origin_requires_one_path(self):

@@ -1,0 +1,368 @@
+"""Refresh the Home Repo's shared wiki from registered checkouts and reviewed evidence."""
+
+import json
+import os
+import re
+import subprocess
+import tempfile
+from pathlib import Path
+
+from inventory import _folder
+from registration import digest, encode, local, read_map, unique_fields
+from wiki_evidence import KEY, evidence, resolve_release, valid_event
+from wiki_git import Checkout, discover_checkout, source_groups
+
+
+SEAL = re.compile(rb"<!-- lens-wiki-sha256: ([a-f0-9]{64}) -->\n\Z")
+
+
+def _plain(value):
+    text = " ".join(value.split())
+    return re.sub(r"([\\`*_{}\[\]<>#|&!~])", r"\\\1", text)
+
+
+def _code(value):
+    ticks = "`" * (max((len(run) for run in re.findall(r"`+", value)), default=0) + 1)
+    return f"{ticks} {value} {ticks}"
+
+
+def _markdown(*lines):
+    body = ("\n".join(lines).rstrip() + "\n").encode("utf-8")
+    return body + f"\n<!-- lens-wiki-sha256: {digest(body)} -->\n".encode("ascii")
+
+
+def _wiki_markdown(raw):
+    raw = raw.replace(b"\r\n", b"\n")
+    match = SEAL.search(raw)
+    return bool(match and digest(raw[:match.start() - 1]) == match[1].decode("ascii"))
+
+
+def _read(path):
+    safe = local(path)
+    if not safe.exists():
+        return None
+    if not safe.is_file():
+        raise ValueError("Expected a local wiki file.")
+    with safe.open("rb") as stream:
+        raw = stream.read(16 * 1024 * 1024 + 1)
+    if len(raw) > 16 * 1024 * 1024:
+        raise ValueError("Wiki file exceeds the supported size.")
+    return raw
+
+
+def _json(raw):
+    return json.loads(raw, object_pairs_hook=unique_fields)
+
+
+def _read_ledger(raw):
+    if raw is None:
+        return {}
+    document = _json(raw)
+    data = document["events"]
+    if document["version"] != 1 or document["sha256"] != digest(encode(data)):
+        raise ValueError("The wiki release history was edited.")
+    ledger = {}
+    for event in data:
+        key = tuple(event[field] for field in ("product", "repository", "feature"))
+        if (
+            not all(isinstance(part, str) and KEY.fullmatch(part) for part in key)
+            or key in ledger or not valid_event(event)
+            or event.get("confirmed") is not True or event.get("environment") != "production"
+        ):
+            raise ValueError("The wiki release history is invalid.")
+        ledger[key] = {field: value for field, value in event.items()
+                       if field not in {"product", "repository", "feature"}}
+    return ledger
+
+
+def _ledger_bytes(ledger):
+    data = [
+        {"product": product, "repository": repository, "feature": feature, **row}
+        for (product, repository, feature), row in sorted(ledger.items())
+    ]
+    return encode({"version": 1, "sha256": digest(encode(data)), "events": data})
+
+
+def _write(home, relative, payload, changed, warn, *, ledger=False, before=None):
+    path = home / relative
+    try:
+        parent = home
+        for part in Path(relative).parts[:-1]:
+            parent = local(parent / part)
+            parent.mkdir(exist_ok=True)
+        current = _read(path)
+        if current is not None and current.replace(b"\r\n", b"\n") == payload:
+            return
+        if (ledger and current != before) or (not ledger and current is not None and not _wiki_markdown(current)):
+            raise ValueError("A manual edit or concurrent write was detected.")
+        handle, temporary = tempfile.mkstemp(prefix=".lens-wiki-", dir=parent)
+        try:
+            with os.fdopen(handle, "wb") as stream:
+                stream.write(payload)
+                stream.flush()
+                os.fsync(stream.fileno())
+            if current is None:
+                os.link(temporary, path)
+            else:
+                if _read(path) != current:
+                    raise ValueError("The wiki file changed during refresh.")
+                os.replace(temporary, path)
+        finally:
+            Path(temporary).unlink(missing_ok=True)
+    except (OSError, ValueError, RuntimeError):
+        warn(f"Preserved {relative}. Check for manual edits, linked paths or conflicting changes.")
+    else:
+        changed.append(relative)
+
+
+def _bindings(home, warn):
+    actor = digest(encode([str(Path.home().resolve()), getattr(os, "getuid", lambda: None)()]))
+    try:
+        shared = local(local(home / ".lens") / ".setup")
+        raw = _read(shared / (actor + ".json"))
+        values = _json(raw) if raw is not None else {}
+        if not isinstance(values, dict):
+            raise ValueError
+    except (OSError, ValueError, RuntimeError):
+        warn("Local repository bindings are unreadable. Reopen setup to review them.")
+        return {}
+    bindings = {}
+    for repository, item in values.items():
+        if isinstance(item, dict) and isinstance(item.get("id"), str) and "path" in item:
+            bindings.setdefault(item["id"], []).append((item["path"], repository))
+    return bindings
+
+
+def _checkouts(repositories, bindings, warn):
+    checkouts = {}
+    for identifier, repo in repositories.items():
+        matches = bindings.get(identifier, [])
+        try:
+            if len(matches) != 1:
+                raise ValueError
+            path, identity = matches[0]
+            checkouts[identifier] = Checkout(discover_checkout(path, identity))
+        except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired):
+            warn(f"Repository {_plain(repo['name'])} has no verified readable local main. Check its binding and main branch.")
+    return checkouts
+
+
+def _source_paths(lines, heading, paths):
+    if paths:
+        lines.extend(("", f"## {heading}", ""))
+        lines.extend(f"- {_code(path)}" for path in sorted(paths)[:40])
+        if len(paths) > 40:
+            lines.append(f"- {len(paths) - 40} additional paths are in the Git tree.")
+
+
+def _repository_page(repo, checkout):
+    directories, extensions, entrypoints, architecture, migrations = source_groups(checkout.paths)
+    lines = [
+        f"# {_plain(repo['name'])}", "",
+        f"Local main at {_code(checkout.main)} contains {len(checkout.paths)} discoverable tracked files.", "",
+        "Source paths below are relative to this repository at that revision. Open them in the checkout or "
+        "inspect them with `git show <revision>:<path>`.", "",
+        "## Source layout", "",
+    ]
+    lines.extend(f"- {_code(path)} · {count} files" for path, count in directories.most_common(30))
+    if extensions:
+        lines.extend(("", "## File types", ""))
+        lines.extend(f"- {_code(ext)} · {count} files" for ext, count in extensions.most_common(20))
+    _source_paths(lines, "Potential entry points", entrypoints)
+    _source_paths(lines, "Architecture documents and build manifests", architecture)
+    _source_paths(lines, "Instructions and skills to review for sharing", migrations)
+    lines.extend(("", "## Work in progress", ""))
+    lines.extend(f"- {_code(ref)} at {_code(revision)} is outside local main."
+                 for ref, revision in checkout.branches[:40])
+    if not checkout.branches:
+        lines.append("No unmerged local branches or cached remote branches were found.")
+    elif len(checkout.branches) > 40:
+        lines.append(f"{len(checkout.branches) - 40} additional unmerged refs were found.")
+    return _markdown(*lines)
+
+
+def _notes(lines, title, rows, field, qualifier=None):
+    if rows:
+        lines.extend(("", f"#### {title}", ""))
+        for row in sorted(rows, key=lambda item: (item[field], item["source"])):
+            prefix = f"{_plain(row[qualifier]).capitalize()} · " if qualifier else ""
+            lines.append(f"- {prefix}{_plain(row[field])} · Evidence {_plain(row['source'])}")
+
+
+def _verified(checkout, rows):
+    if not checkout:
+        return {}
+    verified = {}
+    for row in rows:
+        revision = row["revision"]
+        if checkout.contains(revision) and checkout.has_paths(revision, row.get("paths", [])):
+            verified.setdefault(revision, []).append(row)
+    return verified
+
+
+def _feature(lines, key, rows, checkout, ledger, finding):
+    _, _, name = key
+    lines.extend(("", f"### {name}"))
+    verified = _verified(checkout, rows.get("verification", []))
+    current = verified.get(checkout.main, []) if checkout else []
+    if current:
+        lines.extend(("", f"**Implemented** on local main at {_code(checkout.main)}.", ""))
+        for row in sorted(current, key=lambda item: (item["behavior"], item["source"])):
+            paths = ", ".join(_code(path) for path in row.get("paths", []))
+            evidence_link = f" · Sources {paths}" if paths else ""
+            lines.append(f"- {_plain(row['behavior'])} · Evidence {_plain(row['source'])}{evidence_link}")
+    else:
+        lines.extend(("", "**Current implementation unknown.**"))
+        if rows.get("verification"):
+            finding("discrepancy", f"{name} lacks matching verified behavior at readable local main. Recheck its revision and source paths.")
+
+    previous = ledger.get(key)
+    latest, uncertain = resolve_release(
+        checkout, verified, rows.get("deployments", []), previous, rows.get("invalid_deployment", False)
+    )
+    if latest:
+        ledger[key] = latest
+        revision = _code(latest["revision"])
+        if latest["action"] == "release":
+            lines.extend(("", f"**Live** at last confirmed production revision {revision}."))
+        else:
+            lines.extend(("", f"**Rolled back** from production revision {revision}."))
+            if restored := latest.get("restored_revision"):
+                lines.append(f"Production restored {_code(restored)}.")
+                if restored in verified:
+                    lines.append("The restored revision also has verified behavior for this feature.")
+        lines.append(f"Deployment evidence {_plain(latest['source'])}.")
+        if current and latest["revision"] != checkout.main and latest.get("restored_revision") != checkout.main:
+            lines.append(f"The verified main revision {_code(checkout.main)} has no current production confirmation.")
+    elif current and not uncertain:
+        lines.extend(("", "**Awaiting release.** No confirmed production release recorded."))
+    else:
+        lines.extend(("", "**Production status unknown.**"))
+    if uncertain:
+        message = f"{name} has missing, stale or conflicting production evidence. Reconcile the confirmed production history."
+        lines.extend(("", _plain(message)))
+        finding("discrepancy", message)
+
+    _notes(lines, "Approved intent", rows.get("rules"), "intent")
+    _notes(lines, "Observed product usage", rows.get("usage"), "description")
+    _notes(lines, "Plans", rows.get("plans"), "description")
+    prs = rows.get("pull_requests", [])
+    _notes(lines, "Open pull requests", [row for row in prs if row["state"] in {"open", "draft"}],
+           "description", "state")
+    _notes(lines, "Pull request history", [row for row in prs if row["state"] in {"closed", "merged"}],
+           "description", "state")
+    for row in sorted(rows.get("discrepancies", []), key=lambda item: (item["description"], item["source"])):
+        if checkout and row["revision"] == checkout.main:
+            message = f"{row['description']} Evidence {row['source']}. Next step {row['recommendation']}"
+            lines.extend(("", f"**Discrepancy** · {_plain(message)}"))
+            finding("discrepancy", message)
+
+
+def refresh(home: Path, *, product: str | None = None) -> dict:
+    """Refresh the shared wiki once. Callers serialize refresh writers for a Home Repo."""
+    home = _folder(home)
+    _, registration = read_map(home / "lens-repositories.json")
+    products = registration["products"]
+    repositories = {item["id"]: item for item in registration["repositories"]}
+    if not all(KEY.fullmatch(key) for key in (*products, *repositories)):
+        raise ValueError("The Home Repo map contains unsafe identifiers.")
+    if product is None:
+        selected = sorted(products)
+    elif product in products:
+        selected = [product]
+    else:
+        selected = [key for key, name in products.items() if name.casefold() == product.casefold()]
+        if not selected:
+            raise ValueError("No registered product matches that selection.")
+    if product is not None:
+        repositories = {key: value for key, value in repositories.items() if selected[0] in value["products"]}
+
+    changed, findings, warnings = [], [], []
+
+    def warn(message):
+        if message not in warnings:
+            warnings.append(message)
+
+    wiki = local(home / "wiki")
+    try:
+        prior = _read(wiki / "releases.json")
+        ledger = _read_ledger(prior)
+    except (OSError, ValueError, RuntimeError, KeyError, TypeError):
+        raise ValueError("Cannot read the wiki release history. Preserve it and resolve the conflict.") from None
+    try:
+        raw = _read(home / "lens-evidence.json")
+        input_data = _json(raw) if raw is not None else {"version": 1}
+        if not isinstance(input_data, dict) or input_data.get("version") != 1:
+            raise ValueError
+    except (OSError, ValueError, RuntimeError):
+        warn("Reviewed evidence is unreadable. Check lens-evidence.json.")
+        input_data = {}
+
+    checkouts = _checkouts(repositories, _bindings(home, warn) if repositories else {}, warn)
+    product_pages = {}
+    for key in selected:
+        label = products[key]
+        lines = [f"# {_plain(label)}"]
+        members = {identifier: repo for identifier, repo in repositories.items() if key in repo["products"]}
+        features = evidence(input_data, key, members, warn)
+        for p, repo, feature in ledger:
+            if p == key and repo in members:
+                features.setdefault((repo, feature), {})
+
+        def finding(kind, message):
+            record = {"product": key, "kind": kind, "message": " ".join(message.split())}
+            if record not in findings:
+                findings.append(record)
+
+        if not members:
+            lines.extend(("", "No repositories are registered for this product."))
+        for identifier, repo in sorted(members.items()):
+            checkout = checkouts.get(identifier)
+            lines.extend(("", f"## {_plain(repo['name'])}", ""))
+            if (checkout or _readable_page(wiki, identifier)):
+                lines.append(f"[Technical overview](../repositories/{identifier}.md)")
+            if not checkout:
+                lines.append("Local main is unavailable for discovery.")
+                finding("discrepancy", f"Check the local main and binding for {repo['name']}.")
+            else:
+                *_, migrations = source_groups(checkout.paths)
+                for path in migrations:
+                    finding("migration", f"Review {repo['name']} path {path} at {checkout.main} for sharing. Leave it in place until a migration is approved.")
+            for (repository, feature), rows in sorted(features.items()):
+                if repository == identifier:
+                    _feature(lines, (key, identifier, feature), rows, checkout, ledger, finding)
+        product_pages[key] = _markdown(*lines)
+
+    new_ledger = _ledger_bytes(ledger)
+    if ledger and (prior is None or new_ledger != prior.replace(b"\r\n", b"\n")):
+        _write(home, "wiki/releases.json", new_ledger, changed, warn, ledger=True, before=prior)
+        if "wiki/releases.json" not in changed:
+            return {"changed": changed, "findings": findings, "warnings": warnings}
+    for identifier, checkout in sorted(checkouts.items()):
+        page = _repository_page(repositories[identifier], checkout)
+        _write(home, f"wiki/repositories/{identifier}.md", page, changed, warn)
+    for identifier, page in sorted(product_pages.items()):
+        _write(home, f"wiki/products/{identifier}.md", page, changed, warn)
+    if product is None:
+        lines = ["# Lens Home Repo wiki", "", "## Products", ""]
+        lines.extend(f"- [{_plain(name)}](products/{key}.md)" for key, name in sorted(products.items()))
+        if not products:
+            lines.append("No products are registered.")
+        lines.extend(("", "## Repositories", ""))
+        for key, repo in sorted(repositories.items()):
+            name = _plain(repo["name"])
+            if key in checkouts or _readable_page(wiki, key):
+                lines.append(f"- [{name}](repositories/{key}.md)")
+            else:
+                lines.append(f"- {name} · Local main unavailable")
+        if not repositories:
+            lines.append("No repositories are registered.")
+        _write(home, "wiki/README.md", _markdown(*lines), changed, warn)
+    return {"changed": changed, "findings": findings, "warnings": warnings}
+
+
+def _readable_page(wiki, identifier):
+    try:
+        return bool(_read(local(wiki / "repositories") / f"{identifier}.md"))
+    except (OSError, ValueError, RuntimeError):
+        return False
