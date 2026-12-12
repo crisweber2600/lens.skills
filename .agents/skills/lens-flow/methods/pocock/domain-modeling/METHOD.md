@@ -9,6 +9,8 @@ Check vocabulary against the selected project's code and docs as you design. Kee
 
 ## File structure
 
+Use the selected product's `docs.context` and `docs.decisions` from `flow workflow <slug>` when configured. Check their contents against current project evidence. The layouts below are defaults.
+
 Most repos have a single [bounded context](https://martinfowler.com/bliki/BoundedContext.html), in the DDD sense:
 
 ```

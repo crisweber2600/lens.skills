@@ -2,7 +2,7 @@
 
 Lens is a set of three skills for your coding harness. Start with a problem, try one user journey, then hand the approved behavior to PStack for development and verification. A **Home Repo** is the Git repository where you open the conversation. It keeps a map and wiki for one or more products while their code can stay in separate checkouts.
 
-[Install Lens](#install-lens-in-another-project) · [Try your first journey](#try-your-first-journey) · [Refresh the wiki](#refresh-the-wiki) · [Verify a change](#verify-a-change)
+[Install Lens](#install-lens-in-another-project) · [Try your first journey](#try-your-first-journey) · [Set up tracking and PStack](#configure-tracking-and-pstack) · [Use stories and tickets](#from-stories-to-verified-tickets) · [Refresh the wiki](#refresh-the-wiki)
 
 ## Install Lens in another project
 
@@ -53,13 +53,13 @@ Enter these prompts in **chat**. You can use your own idea and pause after any s
 
 | Skill | When to use it |
 | --- | --- |
-| `$setup-lens` | Choose product groups and register checkouts now or add more later. |
+| `$setup-lens` | Register checkouts, then configure issue tracking, domain docs and PStack in the same conversation. |
 | `$lens-flow` | Brainstorm, plan, prototype, build, verify or resume a named topic. |
 | `$lens-refresh` | Update the wiki from code and reviewed evidence. |
 
 **Set up the workspace.** Start empty or ask Lens to [suggest groups from a folder](#set-up-a-home-repo). Review its proposal before approving it.
 
-> $setup-lens Start with an empty Home Repo. I'll add repositories later.
+> $setup-lens Start with an empty Home Repo. Keep tickets local and use the current session for PStack. I'll add repositories later.
 
 **Explore the problem.** Lens uses BMad brainstorming. Start with the situation you want to improve.
 
@@ -75,7 +75,11 @@ Enter these prompts in **chat**. You can use your own idea and pause after any s
 
 > This confirmation interrupts me. Let me try the same step again without it, using the same data.
 
-**Decide when to build.** Review the revised prototype and the business rules, then compare the architecture options. After you approve those choices and the design review is complete, you can authorize the build separately.
+**Review the stories and tickets.** Approve the revised prototype, business rules and architecture. Lens turns this journey into a short specification and tickets using the bundled To Spec and To Tickets methods.
+
+> Show me who benefits from each ticket, what proves it works and which ones can start now. Keep the drafts local.
+
+**Decide when to build.** After independent design review, you can authorize PStack to implement the approved scope.
 
 > Build only the approved marker journey. Show me the recording, BDD results and proof that reopening the transcript returns me to the saved line.
 
@@ -99,6 +103,33 @@ Setup refreshes the [Home Repo wiki](.agents/skills/lens-flow/references/wiki.md
 
 If the harness hasn't refreshed its skill list, point it to [Setup Lens](.agents/skills/setup-lens/SKILL.md).
 
+### Configure tracking and PStack
+
+`$setup-lens` runs the bundled [Setup Matt Pocock Skills](.agents/skills/lens-flow/methods/pocock/setup-matt-pocock-skills/METHOD.md) and [Setup PStack](.agents/skills/lens-flow/methods/pstack/setup-pstack/METHOD.md) in the same chat. It reads existing project guidance first, then asks for missing choices. If you already registered repositories, you can go straight to workflow setup.
+
+> $setup-lens Keep my registrations. Use GitHub Issues in acme/work for most products. For Orchard use Linear workspace orchard, team ENG. Map ready-for-agent to Ready. Use GLOSSARY.md and docs/adr. Let PStack inherit the session model and effort.
+
+| Choice | What Lens records |
+| --- | --- |
+| Ticket destination | Private local drafts by default, a local queue, GitHub Issues, GitLab, Linear or a custom tracker with project guidance |
+| Triage | The team's existing labels for requests needing triage, more information, agent work, human work or closure |
+| Domain documentation | The project's glossary or context file and architecture decision directory |
+| PStack | Session defaults or supported model and effort choices by role, with overrides per product |
+
+Review the proposed settings separately from the repository map. On approval Lens saves and reopens `lens-workflow.json` at the Home Repo root. Share that file with the team if appropriate. Keep tokens, personal paths and machine-specific settings out of it. Setup preserves existing settings. To change them, ask Lens to show a proposed edit for review. No profile installation is required.
+
+### From stories to verified tickets
+
+On both Grill with Docs and Wayfinder, Lens uses the selected journey's decisions, prototype, Mermaid logic and BDD scenarios to draft a specification. Each story describes who needs the behavior and why. Each ticket names its prerequisites and owns specific acceptance cases. A Wayfinder decision question stays separate from an implementation ticket.
+
+> $lens-flow Resume the marker journey. Show me a preview of the tickets for our configured tracker, including dependencies. Keep them local until I approve publication.
+
+After development approval, the harness uses [the ticket workflow](.agents/skills/lens-flow/references/tickets.md) to give PStack only ready work. The agent can publish or update issues through an authorized tracker connector and read back the links. Lens itself prepares drafts and validates references locally. Setup does not create remote issues or labels. Without a connector you can keep working locally.
+
+PStack must demonstrate each ticket through the real entry point and inspect the resulting state. Independent acceptance unlocks dependent tickets. Changes to the evidence can block them again. Lens rechecks the integrated journey against the approved behavior and recording before calling it verified.
+
+> $lens-flow Show me what's ready, what's blocked and the proof for each completed ticket.
+
 ## Refresh the wiki
 
 > $lens-refresh Check the work in progress and what has actually shipped.
@@ -113,17 +144,9 @@ python -B .agents/skills/lens-flow/scripts/refresh.py --json
 
 This pass uses local `main` and cached branches. Keep your checkouts up to date. Review provider records with the harness when they are available. A new deployment, PR change or business decision is visible to the offline helper only after its evidence is supplied. Resolve warnings before treating the wiki as current. Exit 2 signals a pass with warnings.
 
-## Explore an idea
+## What needs your approval
 
-Start in a Codex chat opened in this folder. Try this prompt with your own idea.
-
-> Use $lens-flow. I lose my place when I put a long transcript down. Help me explore how to pick it up again.
-
-Talk through possibilities for as long as you want. When one stands out, say which one to pursue. **Grill with Docs** is the default. For a larger set of dependent questions, ask for a **Wayfinder** map. Each interview on that map still uses Grill with Docs.
-
-Try [one journey at a time](.agents/skills/lens-flow/references/journey.md). Choose whether to try a disposable prototype or extend an isolated copy of the app. Point out a confusing step in chat and retry from the same place. Review the relevant business flow, scenarios and edge cases as you go. Styling is flexible. New controls, steps, information or changes in behavior need your approval.
-
-Approve the implementation approach after trying the journey. A separate development decision sends only the selected scope, approved prototype, decision prerequisites and examples to **PStack**. An independent reviewer checks the actual outcome, downstream state and video against those decisions. Lens keeps earlier attempts and checks the saved evidence again on request.
+Try [one journey at a time](.agents/skills/lens-flow/references/journey.md). Styling is flexible. New controls, steps, information or changes in behavior need your approval. You can keep iterating, pause at a reviewed plan or authorize development. Publication, pushes and deployment need their own authorization.
 
 Lens flags a default that would add work without helping your goal. It explains why, recommends a scoped exception and suggests a useful check. Your decision travels with that topic. For example, Aspire and OpenTelemetry are application defaults. For Lens itself, the proof is a clean installation, a real conversation and a working handoff.
 
@@ -140,6 +163,7 @@ Each topic has a local folder under `.lens/` in the target project. The agent ma
 | `checkpoint.json` and `checkpoints/` | Current and earlier stopping points, mock inputs and watched revisions |
 | `journeys/<id>/` | One set of reviewed decisions, prototype files, Mermaid flowchart, scenarios and approvals |
 | `snapshots/` inside a journey | Retained versions of the trial files |
+| `work.yaml` and `delivery/<revision>/` inside a journey | Story and dependency definitions, generated `spec.md`, individual tickets, references and independent ticket acceptances |
 | `decision-review.json` and `brief.md` inside the scope | Independent decision review and the exact handoff |
 | `success.json`, `boundary.json` and `attempts/` | The latest command receipts and earlier attempts |
 | `evidence/` and `verification/` | Observed effects, reviewed recording and revalidatable report |
@@ -157,4 +181,4 @@ uv run --no-project --python python --with pyyaml python -B -m unittest discover
 uv run --no-project --python python --with behave --with pyyaml python -B -m behave
 ```
 
-Then run the [conversation trials](features/conversation.md). The [setup scenarios](features/setup.feature) check discovery, editing and approval. The [recovery scenarios](features/recovery.feature) interrupt a real save and introduce competing edits. A passing command cannot tell you whether the agent listened.
+Then run the [conversation trials](features/conversation.md). The [setup scenarios](features/setup.feature) check discovery, editing and approval. The [ticket scenarios](features/ticket_delivery.feature) exercise all five tracker configurations through PStack dispatch. The [recovery scenarios](features/recovery.feature) interrupt a real save and introduce competing edits. A passing command cannot tell you whether the agent listened.

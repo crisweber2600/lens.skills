@@ -41,16 +41,16 @@ Run `flow tickets <topic> --journey <id>`. Read the resulting `delivery/<revisio
 
 ## Hand off the approved work
 
-After independent design review and explicit authorization to build, run `flow handoff <topic> --journey <id>`. Use the exact reviewed packet in `brief.md`. The tracker and the implementation have separate permissions.
+After independent design review the tracker preview is available, even if implementation is deferred. The tracker and the implementation have separate permissions. Only after explicit authorization to build, run `flow handoff <topic> --journey <id>`. Use the exact reviewed packet in `brief.md`.
 
 ### Track locally or in the selected system
 
 `flow tracker <topic> --journey <id>` returns a preview. It contains the destination, configured labels, parent search key, stories, ordered ticket keys, acceptance criteria, dependencies and known references. This is a local read. Inspect all proposed text and keep private evidence, credentials and unrelated work out of shared systems.
 
-1. Default to the local tickets. For an agreed project-local queue, follow its guidance and use the preview to prepare a reviewed, shareable copy there. Avoid copying private session folders.
+1. Default to the local tickets. When the user chooses a project-local queue, follow its guidance. For a Markdown queue, propose `<destination>/<parent>/` with a story index and one `<id>.md` per ticket. On approval, write the reviewed fields, blocker links and keys. Reopen from disk and compare the result before confirming. Preserve existing edits when updating. Avoid copying private session folders.
 2. For a shared tracker, use the selected project's native connector or tooling. Confirm the account, destination and existing parent. Search by stored reference or the stable `key` before writing. Inspect matching issues for the same scope. Resolve ambiguity, lost access or a conflict with code before continuing. If tools are unavailable, leave the drafts intact and explain the gap.
 3. Show the proposed destination, content and operations. Use only the user's authorized changes. Apply the project's ticket template. Include the stable key and link the applicable stories, parent and earlier blockers. Reuse the configured triage labels where appropriate. Obtain separate authority for label creation or state changes. After an uncertain write, reread by key before retrying.
-4. Reopen each result in the provider, check its destination, acceptance criteria and links, then record it with `flow link-ticket <topic> --journey <id> <ticket> --ref "<reference>"`. Inspect `flow tracker` and the brief again. Record all links before running proof. Adding a link revises the brief and invalidates prior checks. A tracker status alone cannot unblock a ticket.
+4. Reopen each result in the provider, check its destination, acceptance criteria and links, then record it with `flow link-ticket <topic> --journey <id> <ticket> --ref "<reference>"`. Inspect `flow tracker` and any existing brief again. Record all links before running proof. Adding a link revises an existing brief and invalidates prior checks. A tracker status alone cannot unblock a ticket.
 
 | Destination | Accepted reference |
 | --- | --- |
