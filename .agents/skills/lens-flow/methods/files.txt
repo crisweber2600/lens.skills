@@ -45,6 +45,7 @@ methods/SOURCES.md
 references/brainstorm.md
 references/build.md
 references/decide.md
+references/journey.md
 references/proof.md
 references/wiki.md
 scripts/bundle.py

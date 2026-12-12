@@ -5,12 +5,14 @@ Default to [Grill with Docs](../methods/pocock/grill-with-docs/METHOD.md). Read 
 Run once for a new plan, using real values from this session. Omit the route for Grill with Docs or insert `wayfinder` after the slug for a map. Repeat `--question`, `--constraint` and `--park` as needed. Omit unused optional arguments.
 
 ```text
-flow plan <slug> --outcome "…" --why "…" --question "…" --constraint "…" --park "…"
+flow plan <slug> --guided --outcome "…" --why "…" --question "…" --constraint "…" --park "…"
 ```
 
 This records the user's selection, closes the BMad log and starts `plan.yaml`. Carry the selected rationale and constraints from that session into the plan. Keep illustrations out of the plan unless the user explicitly makes them part of this product. Quote scalar answers such as "yes" in YAML. Separate parked ideas from work in scope. Use `flow status <slug>` between rounds.
 
 ## Grill with Docs
+
+Discover the business outcome, target platforms, users and constraints before proposing technology. Ask separately about multiple users and multiple organizations if still open. Check growth, ownership, access boundaries, costs and relevant platform restrictions. Design for growth without assuming a single user or forcing organization features into a small first release. Recommend the technical choices yourself with reasons and meaningful alternatives. Prefer a single short question when the user wants to work conversationally.
 
 Check the selected project's code, docs and glossary to answer factual questions. Surface discrepancies. Ask the currently independent product questions together in a numbered round. Recommend an answer with its trade-off for each. Wait for the user. Record each settled `answer` and `reason` with source links when available. Follow up with a concrete edge case and recompute which questions are ready. Confirm shared understanding with the user.
 
@@ -23,6 +25,12 @@ Name the destination with the user first. Chart the work breadth-first. In this 
 On pickup, take a named ready question or the first available one. Claim it with `owner`, then resolve one per session, except for parallel research. Use the focused interview above for grilling. Collect real user feedback on prototypes. Record the answer, reasoning and links on the ticket and release the claim. Revisit unknowns after every resolution. Turn newly clear questions into tickets. An unanswered question, unresolved dependency or in-scope unknown keeps planning open. Keep build tasks out of the decision map.
 
 Resume your own interrupted claim first. If a different owner appears, confirm the work has stopped before releasing the claim. When reopening a decision, move its dependent answers into history and clear their `answer` and `reason` until reconfirmed.
+
+Use these operations in the current topic. Review status before each round. Keep files private and let only one writer update the same topic at a time.
+
+- When dependent or parallel questions make a map helpful, explain the dependency in plain language and offer the choice. Run `flow map <slug> --accept` or `--decline` for the answer. Either route retains prior answers. Continue existing maps.
+- Add a question with `flow ticket <slug> <key> --question "…" --kind grilling --needs d1`. Repeat or omit `--needs` as appropriate. Use `flow claim <slug> <key> --owner "…"` for a ready ticket.
+- Use `flow decide <slug> <key> --answer "…" --reason "…"` with the same `--owner` if claimed. Use `flow reopen <slug> <key> --reason "…"` for changes. Check the affected questions and newly available choices with the user. Earlier answers are retained privately. Edit `plan.yaml` for examples, constraints, exclusions, unknowns and per-ticket review findings. Use the commands for decisions so that changed prerequisites reopen their dependents.
 
 ## Check the fit of defaults
 
@@ -40,4 +48,4 @@ Write a `success` example and a `boundary` example for the chosen outcome that w
 
 After a completed interview, including a Wayfinder grilling ticket, dispatch a fresh reviewer with the [local adversarial lens](../methods/bmad/review/lens-adversarial.md), the user's answers, relevant project evidence and assumptions. Record per-ticket findings with the decision. Review the settled plan and its examples before handoff. Resolve material findings, ask the user about changed choices, and have the reviewer recheck. Never substitute a self-review.
 
-Only after the reviewer clears the current plan, run `flow review <slug> --by "reviewer" --result "scope, findings and dispositions"` with their actual findings. This records the result in `decision-review.json` for that exact log and plan. It does not perform the review. Proceed to [PStack](build.md) when the user has authorized development.
+Use the [journey protocol](journey.md) to get approval for the approach, prototype and business rules, architecture and development. Run `flow review <slug> --journey <id> --by "reviewer" --result "scope, findings and dispositions"` only after the reviewer clears the current design. For a standalone legacy plan without a journey omit `--journey <id>`. The command records the review. It cannot perform one. Proceed to [PStack](build.md) only after authorization.

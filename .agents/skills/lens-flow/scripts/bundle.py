@@ -15,7 +15,7 @@ REQUIRED = (
     "scripts/journey.py", "scripts/continuity.py",
     "scripts/proof.py", "scripts/refresh.py", "scripts/remotes.py", "scripts/wiki.py",
     "scripts/wiki_git.py", "scripts/wiki_evidence.py", "references/proof.md", "references/wiki.md",
-    "references/brainstorm.md", "references/decide.md", "references/build.md",
+    "references/brainstorm.md", "references/decide.md", "references/build.md", "references/journey.md",
     "methods/bmad/brainstorming/METHOD.md", "methods/bmad/brainstorming/scripts/ideas.py",
     "methods/bmad/brainstorming/scripts/brain.py", "methods/bmad/brainstorming/scripts/frontmatter.py",
     "methods/bmad/brainstorming/assets/brain-methods.csv", "methods/bmad/review/lens-adversarial.md",
