@@ -35,6 +35,7 @@
 | Save mock inputs, steps, source hashes and prototype files | Lens can identify changed work and offer the earlier version. The harness or app supplies the adapter that restores an actual screen or database. |
 | Preserve the last confirmed deployment and approved rules on loss of evidence | A missing provider feed must not look like a rollback or policy change. Complete rule sets are authoritative. An explicit empty rule list clears the selected product's prior rules. |
 | Separate receipts from independent review | A successful process can still fail to save data. Compare the actual stdout, independent readback and recording. The newest started check owns the current result even if an older command completes later. |
+| Recheck evidence at delivery | Combining review decisions preserves the ticket assignments, independent reviews and assembled verification. Completion reopens current evidence so a changed capture invalidates earlier acceptance. A trusted Stop hook can request a correction when it spots an unsupported claim. |
 | Use private workspaces for local state | Local ignore rules keep records out of normal Git adds. Filesystem access and authentication remain with the host. Coordinate changes to a single topic and use separate checkouts for different users. |
 | Keep deployment evidence provider-neutral | No hosted service or background process is installed. A scheduled offline run refreshes existing evidence. Provider queries need a configured harness with appropriate access. |
 

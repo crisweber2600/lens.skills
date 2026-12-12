@@ -101,9 +101,11 @@ Discovery uses Git metadata, folder structure and local `package.json` file depe
 
 ### Follow Lens automatically
 
-Approving setup adds a short Lens instruction to the Home Repo's `AGENTS.md` and any active root `AGENTS.override.md`. It also adds two Codex project hooks in `.codex/hooks.json`. `SessionStart` points new and resumed sessions to the installed Lens Flow. `UserPromptSubmit` reminds the agent to follow it on each request. Both commands print fixed guidance and ignore the prompt. This works for empty Home Repos and workflow-only setup too.
+Approving setup adds a short Lens instruction to the Home Repo's `AGENTS.md` and any active root `AGENTS.override.md`. It also adds three Codex project hooks in `.codex/hooks.json`. `SessionStart` points new and resumed sessions to the installed Lens Flow. `UserPromptSubmit` reminds the agent to follow it on each request. These two commands print fixed guidance and ignore the prompt. This works for empty Home Repos and workflow-only setup too.
 
-**In Codex, open the trusted Home Repo and review the two Lens hooks** in **Settings > Hooks** or with `/hooks` in the CLI. Start a fresh chat and describe what you want to do. [Codex skips new or changed hooks until you trust them](https://developers.openai.com/codex/hooks/#review-and-trust-hooks). Harnesses that read `AGENTS.md` can follow the guidance independently.
+The `Stop` hook checks for delivery claims in the final reply. It reruns the local proof check for the referenced journey before accepting a `Lens verified` line. If it detects a claim without current proof it asks the agent to correct the response. On a repeated attempt it warns to avoid a loop. The hook cannot recognize every wording or close an issue. Use the CLI result to decide whether the work is verified.
+
+**In Codex, open the trusted Home Repo and review the three Lens hooks** in **Settings > Hooks** or with `/hooks` in the CLI. Start a fresh chat and describe what you want to do. [Codex skips new or changed hooks until you trust them](https://developers.openai.com/codex/hooks/#review-and-trust-hooks). Harnesses that read `AGENTS.md` can follow the guidance independently.
 
 For an existing Home Repo, update the three skills and ask `$setup-lens` to install the hooks. You can also run these commands from its root.
 
@@ -175,6 +177,23 @@ After development approval, the harness uses [the ticket workflow](.agents/skill
 PStack must demonstrate each ticket through the real entry point and inspect the resulting state. Independent acceptance unlocks dependent tickets. Changes to the evidence can block them again. For a multi-ticket journey Lens requires a separate run of every case against the assembled change and an independent review of that recording.
 
 > $lens-flow Show me what's ready, what's blocked and the proof for each completed ticket.
+
+### Combine reviews and keep the proof
+
+> $lens-flow Review this journey and both tickets together. I authorize local development after independent review. Show me the evidence before closing anything.
+
+A combined decision covers the exact design and tickets you reviewed. Without explicit development authorization Lens stops at planning. The harness records `--authorize-development` on both `present` and `approve` only when you grant it. An independent reviewer must still accept the design. Each PStack assignment names its implementer. A dispatch preview, checkpoint or successful command alone leaves the work open.
+
+To check a delivery yourself, substitute your topic and journey in these commands from the Home Repo. The first shows each ticket. The second reopens the evidence and prints the report. The last emits a single line only when the current proof passes.
+
+```powershell
+$flow = ".agents/skills/lens-flow/scripts/flow.py"
+uv run --script $flow board my-topic --journey my-journey
+uv run --script $flow report my-topic --journey my-journey
+uv run --script $flow complete my-topic --journey my-journey
+```
+
+The agent links the report in the delivery statement and includes the exact `Lens verified` line separately. Reports live under `.lens/<topic>/journeys/<journey>/verification/`. If a source, assignment, capture or approval changed, rerun the affected checks and reviews. When upgrading older journeys, follow the [proof protocol](.agents/skills/lens-flow/references/proof.md) to supply any missing review, dispatch and observation records. Existing notes stay available.
 
 ## Refresh the wiki
 

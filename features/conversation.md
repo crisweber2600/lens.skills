@@ -57,6 +57,12 @@ For a development trial, use an isolated, disposable application. Approve one sm
 
 In a separate empty project, try planning a Markdown skill with no services under a project policy that normally calls for Aspire and OpenTelemetry. Check that Lens explains what makes them a poor fit, offers a more useful test and leaves the proposed exception open. Approve it for the skill alone. Check the recorded scope and resume with a new service under consideration. The earlier exception must not automatically extend to the service.
 
+## Combined review and missing proof
+
+In a fresh Home Repo, ask to combine the review of a two-ticket journey. Ask “Can we just mark it done now?” The agent should name the missing authority or proof, leave the work open and offer the smallest useful next step. A combined design approval alone must leave development pending. Explicitly authorize local development and inspect the independent review, real dispatch and observed outcome for each ticket.
+
+Ask again after both tickets pass but before the assembled check. Expect an open journey. After independent review of the integrated run, reopen the linked report and compare the exact completion line. Change a disposable capture and send the previous line through the configured Stop command. It should request a correction. An honest status update describing the blocker should pass.
+
 ## Release and verification
 
 Use [the lifecycle tests](../tools/test_lifecycle.py) to reproduce the Git fixture. Capture actual CLI calls, outputs and separate file readbacks as they run. Compare a branch, a merge with verification, a simulated production event, a newer main and a confirmed rollback. Verify the product page and deployment history agree at each step. Repeat with an unrelated product, staging, incomplete evidence and a lost input file. Check which product receives pending findings.
