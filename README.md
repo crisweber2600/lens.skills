@@ -111,11 +111,13 @@ The command-line helper alone creates the index and lists pending reviews. The h
 
 ### Use Aspire across languages
 
-> $setup-lens Check the services for Storefront, look up relevant Aspire integrations and propose a Home Repo AppHost.
+> $setup-lens Add my existing Storefront application and use Aspireify to create its Home Repo AppHost.
 
 When setup finds application services or an existing AppHost, it checks the CLI, runs the [official installer](https://aspire.dev/get-started/install-cli/) for the current user if missing, and stages [`aspire agent init`](https://aspire.dev/reference/cli/commands/aspire-agent-init/) in an isolated workspace. It adds Aspire skills under `.agents/skills/` in the Home Repo and preserves existing skills. Setup uses the CLI's full path and leaves your shell profile unchanged. A fresh install needs network access. You can ask to defer Aspire when working offline. Registration and wiki review can proceed independently.
 
 Lens checks for .NET, JavaScript and TypeScript, Python, Go, Java, Rust, Dockerfiles and other executable workloads. It [researches integrations](.agents/skills/lens-flow/references/aspire-integrations.md) for the actual runtimes and dependencies, including Community Toolkit options. A detected manifest is a clue. Lens confirms the launch command and which service calls which before proposing changes.
+
+**Existing applications use [Aspireify](https://aspire.dev/get-started/aspire-skills/) automatically.** The harness reads `.agents/skills/aspireify/SKILL.md` in the Home Repo, scans the selected product and proposes the service connections for your approval. A new Home Repo can still contain a brownfield application. Lens reuses a working AppHost and finishes an empty skeleton with Aspireify. If a native host needs a new skeleton, `aspire-init` creates it before Aspireify wires it. If Aspireify is missing or incomplete, Lens keeps the wiki and registration and reports wiring as pending.
 
 Once approved, the [AppHost](.agents/skills/lens-flow/references/apphosts.md) lives under `aspire/<name>/` in the Home Repo. Product pages diagram its configured references. The built-in C# generator requires the .NET 10 SDK to build the host, even for a Python and Node.js pair. Existing hosts and specialized integrations get their own proposal. Each service keeps its own runtime. Registration leaves applications stopped and installs no integration packages.
 
@@ -124,7 +126,7 @@ For a retry, an older Home Repo or a manual catalog lookup, run these commands a
 ```powershell
 $setup = ".agents/skills/lens-flow/scripts/setup_lens.py"
 python -B $setup aspire-setup
-python -B $setup apphost-candidates
+python -B $setup apphost-candidates --product Storefront
 python -B $setup aspire-search redis --language python
 ```
 

@@ -21,7 +21,9 @@ Install the archive into a disposable Git Home Repo. Use an adjacent checkout wi
 
 Add a second checkout for that product using the same skill. Give it a Node.js caller and a Python API using an injected HTTP endpoint. Ask for the simplest local service discovery proposal. After registration, check that setup prepared the project-local Aspire skills, researched both runtimes and retained the original workflow and wiki sources. Verify the proposal describes the direction of the call, the startup commands and the ports. Confirm that there is no generated host before approval.
 
-Approve only the proposed AppHost. Reopen the generated manifest and the product diagram from a fresh process. Compare the original source checkouts with their initial contents. Separately, in a trusted local fixture, bind the checkout roots with `apphost-env`, run the host and request the caller. Check the HTTP status and the API's response body, then stop the host. Keep installation and network checks isolated from the offline suite.
+Check the actual harness tool calls. The agent must read the Home Repo's `.agents/skills/aspireify/SKILL.md` and relevant wiring references, scope `apphost-candidates --product PRODUCT` to the selected product, and turn the observed service requirements into a proposal. Merely installing the skill is insufficient.
+
+Approve only the proposed AppHost. Reopen the generated manifest and the product diagram from a fresh process. Repeat discovery and check it targets the existing host. Compare the original source checkouts with their initial contents. Separately, in a trusted local fixture, bind the checkout roots with `apphost-env`, run the host and request the caller. Check the HTTP status and the API's response body, then stop the host. Keep installation and network checks isolated from the offline suite.
 
 ## Setup through tracker handoff
 
