@@ -50,6 +50,7 @@ methods/pstack/tdd/METHOD.md
 methods/pstack/technical-writing/METHOD.md
 methods/SOURCES.md
 references/apphosts.md
+references/aspire-integrations.md
 references/brainstorm.md
 references/build.md
 references/decide.md
@@ -58,11 +59,14 @@ references/proof.md
 references/tickets.md
 references/wiki.md
 scripts/apphosts.py
+scripts/aspire_catalog.py
+scripts/aspire_setup.py
 scripts/bundle.py
 scripts/continuity.py
 scripts/flow.py
 scripts/inventory.py
 scripts/journey.py
+scripts/polyglot.py
 scripts/proof.py
 scripts/refresh.py
 scripts/registration.py

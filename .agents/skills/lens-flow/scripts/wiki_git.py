@@ -79,6 +79,7 @@ class Checkout:
         if not REVISION.fullmatch(self.main):
             raise ValueError("The registered checkout has no readable local main.")
         self._blobs = {}
+        self._texts = {}
         self.paths = self._tree(self.main)
         self._trees = {self.main: self.paths}
         branches = self.run(
@@ -133,8 +134,12 @@ class Checkout:
         """Read small, tracked regular files at the captured main, never the worktree."""
         oid = self._blobs.get(path)
         if oid:
+            if oid in self._texts:
+                return self._texts[oid]
             try:
-                return self.run("cat-file", "blob", oid).decode("utf-8-sig")
+                value = self.run("cat-file", "blob", oid).decode("utf-8-sig")
+                self._texts[oid] = value
+                return value
             except (OSError, ValueError, subprocess.TimeoutExpired):
                 pass
         return None

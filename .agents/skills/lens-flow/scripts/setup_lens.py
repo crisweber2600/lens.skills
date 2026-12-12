@@ -106,6 +106,19 @@ def response(draft):
 
 def run(args):
     home = Path.cwd().resolve()
+    if args.action == "aspire-search":
+        from aspire_catalog import search
+
+        target = None
+        if args.apphost:
+            target = (home / args.apphost).resolve()
+            require(target.is_relative_to(home) and target.is_file(),
+                    "Choose an existing AppHost file inside this Home Repo.")
+        return search(args.query, args.language, apphost=target, cwd=home)
+    if args.action == "aspire-setup":
+        import aspire_setup
+
+        return aspire_setup.run(home)
     with locked(home, args.topic):
         manager = Registration(home, args.topic)
         if args.action == "document":
@@ -176,18 +189,29 @@ def run(args):
                 manager.verify(draft)
         result = response(draft)
     if args.action in ("approve", "resume", "verify") and draft["status"] == "saved":
-        return after_setup(home, result)
+        after_setup(home, result)
+        hosts = result["wiki"].get("apphosts", {})
+        if args.action != "verify" and hosts.get("applicable"):
+            import aspire_setup
+
+            result["aspire"] = {"status": "deferred"} if args.skip_aspire else aspire_setup.run(home)
     return result
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--topic", default="setup")
+    parser.add_argument("--skip-aspire", action="store_true", help="Defer CLI and agent setup for this save.")
     actions = parser.add_subparsers(dest="action", required=True)
     actions.add_parser("scan").add_argument("folder")
     actions.add_parser("sources").add_argument("sources", help="JSON object, or - for standard input")
     actions.add_parser("document").add_argument("records", help="Cited source review(s), or - for standard input")
     actions.add_parser("apphost-candidates")
+    actions.add_parser("aspire-setup", help="Ensure the Aspire CLI and project-local agent skills are available.")
+    catalog = actions.add_parser("aspire-search", help="Research a public integration or workload.")
+    catalog.add_argument("query")
+    catalog.add_argument("--language")
+    catalog.add_argument("--apphost", help="Existing AppHost file in this Home Repo.")
     actions.add_parser("apphost-env").add_argument("name")
     actions.add_parser("apphost-propose").add_argument("settings", help="AppHost JSON, or - for standard input")
     actions.add_parser("apphost-approve").add_argument("revision")

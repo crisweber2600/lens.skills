@@ -1,12 +1,15 @@
 """Exercise wiki discovery and release readback with real disposable Git repositories."""
 
 import json
+from contextlib import chdir
 import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
 
 
 SCRIPTS = Path(__file__).resolve().parents[1] / ".agents/skills/lens-flow/scripts"
@@ -47,14 +50,15 @@ class WikiTest(unittest.TestCase):
         self.git(self.repo, "commit", "-qm", message)
         return self.git(self.repo, "rev-parse", "HEAD")
 
-    def register(self, products):
+    def register(self, products, *, defer=False):
         draft = self.cli("setup_lens.py", "scan", str(self.root))
         selected = self.cli("setup_lens.py", "select", draft["revision"], json.dumps({"service": products}))
-        self.cli("setup_lens.py", "approve", selected["revision"])
+        result = self.cli("setup_lens.py", *(["--skip-aspire"] if defer else []), "approve", selected["revision"])
         mapping = json.loads((self.home / "lens-repositories.json").read_bytes())
         self.products = {value: key for key, value in mapping["products"].items()}
         self.repository, = [row["id"] for row in mapping["repositories"]]
         self.technical = self.home / "wiki/repositories" / f"{self.repository}.md"
+        return result
 
     def evidence(self, **data):
         self.evidence_path.write_text(json.dumps({"version": 1, **data}), encoding="utf-8")
@@ -83,6 +87,162 @@ class WikiTest(unittest.TestCase):
         self.refresh()
         self.assertIn("No products are registered", (self.home / "wiki/README.md").read_text(encoding="utf-8"))
         self.assertEqual([], self.refresh()["changed"])
+
+    def test_verify_recovers_interrupted_index_and_tracks_scoped_source_reviews(self):
+        main = self.commit("first", {"main.py": "print(1)"})
+        self.register(["Alpha", "Beta"])
+        overview = self.technical.read_bytes()
+        self.technical.unlink()
+        state = self.cli("setup_lens.py", "verify")["wiki"]
+        self.assertEqual("indexed", state["status"])
+        self.assertEqual(3, len(state["pending"]))
+        self.assertEqual(overview, self.technical.read_bytes())
+
+        def review(product, names, statement):
+            return dict(repository=self.repository, product=product, revision=main,
+                        sections={name: dict(text=statement, paths=["main.py"]) for name in names})
+
+        records = [review(None, ["purpose", "architecture", "verification"], "Shared source inspection.")]
+        for label in ("Alpha", "Beta"):
+            records.append(review(self.products[label], ["usage", "domain", "decisions"], f"{label} review only."))
+        invalid = dict(records[1], product="unknown")
+        self.assert_rejected_review([records[0], invalid])
+        self.assertFalse((self.home / "wiki/sources").exists())
+        manual = overview + b"Keep my edits.\n"
+        self.technical.write_bytes(manual)
+        result = self.cli("setup_lens.py", "document", json.dumps(records))
+        self.assertEqual("incomplete", result["wiki"]["status"])
+        self.assertTrue(result["warnings"])
+        self.assertEqual(manual, self.technical.read_bytes())
+        self.technical.write_bytes(overview)
+        self.assertEqual("current", self.cli("setup_lens.py", "verify")["wiki"]["status"])
+        self.assertIn(b"Shared source inspection.", self.technical.read_bytes())
+        self.assertNotIn(b"Beta review only", self.product_page().read_bytes())
+        self.assertIn(b"Beta review only", self.product_page("Beta").read_bytes())
+        self.assertEqual([], self.refresh()["changed"])
+        later = self.commit("change", {"main.py": "print(2)"})
+        state = self.cli("setup_lens.py", "verify")["wiki"]
+        self.assertEqual({later}, {row["revision"] for row in state["pending"]})
+        self.assertNotIn(b"Shared source inspection.", self.technical.read_bytes())
+        self.assertTrue(list((self.home / "wiki/sources").rglob(f"*{main}.json")))
+        self.assert_rejected_review(records)
+
+    def assert_rejected_review(self, records):
+        command = [sys.executable, "-B", SCRIPTS / "setup_lens.py", "document", "-"]
+        result = subprocess.run(command, cwd=self.home, env=self.env, capture_output=True,
+                                input=json.dumps(records), encoding="utf-8")
+        self.assertEqual(1, result.returncode, result)
+        self.assertIn("Setup Lens:", result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+
+    def test_automatic_aspire_failure_keeps_the_map_and_is_recoverable(self):
+        self.commit("service", {"main.py": "from http.server import HTTPServer"})
+        draft = self.cli("setup_lens.py", "scan", str(self.root))
+        selected = self.cli("setup_lens.py", "select", draft["revision"], json.dumps({"service": ["Alpha"]}))
+        self.enterContext(patch.object(sys, "path", [str(SCRIPTS), *sys.path]))
+        import setup_lens
+        import aspire_setup
+        with chdir(self.home), patch.object(aspire_setup, "run", return_value={"status": "error"}) as bootstrap:
+            result = setup_lens.run(SimpleNamespace(action="approve", revision=selected["revision"],
+                                                    topic="setup", skip_aspire=False))
+            bootstrap.assert_called_once_with(self.home)
+            self.assertEqual("error", result["aspire"]["status"])
+            self.assertEqual("indexed", result["wiki"]["status"])
+            verified = setup_lens.run(SimpleNamespace(action="verify", topic="setup"))
+            self.assertEqual("saved", verified["status"])
+            self.assertEqual(result["wiki"], verified["wiki"])
+            bootstrap.assert_called_once()
+            bootstrap.return_value = {"status": "ready"}
+            self.assertEqual({"status": "ready"}, setup_lens.run(SimpleNamespace(action="aspire-setup")))
+            self.assertEqual(2, bootstrap.call_count)
+
+    def test_cli_only_checkout_keeps_review_options_without_provisioning(self):
+        self.commit("command line tools", {
+            "format/pyproject.toml": '[project.scripts]\nformat="cli:main"',
+            "docs/package.json": '{"scripts":{"dev":"vitepress dev"}}',
+            "tool/main.go": "package main\nfunc main(){}",
+            "helper/Cargo.toml": '[package]\nname="helper"',
+            "helper/src/main.rs": "fn main(){}",
+            "samples/Api.csproj": '<Project Sdk="Microsoft.NET.Sdk.Web" />',
+            "fixtures/apphost.cs": "var app = DistributedApplication.CreateBuilder(args);",
+            "Dockerfile.dockerignore": "bin",
+            "weather/main.py": "import aiohttp\nsession = aiohttp.ClientSession()",
+            "build-cli/package.json": '{"scripts":{"dev":"node ./cli.js"},"devDependencies":{"vite":"5"}}',
+        })
+        result = self.register(["Alpha"], defer=True)
+        self.assertEqual(7, len(result["wiki"]["apphosts"]["services"]))
+        self.assertEqual(1, len(result["wiki"]["apphosts"]["existing"]))
+        self.assertFalse(result["wiki"]["apphosts"]["applicable"])
+        self.assertNotIn("aspire", result)
+        self.commit("serve", {"web/package.json": '{"scripts":{"start":"node ./index.js"}}',
+                              "web/index.js": "require('http').createServer().listen(8080)"})
+        self.assertTrue(self.cli("setup_lens.py", "apphost-candidates")["applicable"])
+
+    def test_polyglot_discovery_uses_committed_code_and_public_lookup_terms(self):
+        self.commit("services", {
+            "web/package.json": '{"scripts":{"dev":"vite"},"dependencies":{"ioredis":"*","private-module":"*"}}',
+            "lib/package.json": '{"name":"library"}',
+            "api/main.py": "from fastapi import FastAPI",
+            "api/pyproject.toml": '[project]\nname = "private-service"\ndependencies = ["fastapi", "psycopg"]',
+            "worker/main.go": "package main\nfunc main(){}",
+            "job/pom.xml": "<artifactId>spring-boot-starter-web</artifactId>",
+            "core/Cargo.toml": '[package]\nname="core"',
+            "core/src/main.rs": "fn main(){}",
+            "image/Dockerfile": "FROM scratch",
+            "site/composer.json": '{"require":{"laravel/framework":"*"}}',
+            "local/apphost.mts": "import {createBuilder} from './.modules/aspire.js';",
+        })
+        (self.repo / "lib/package.json").write_text('{"scripts":{"start":"unreviewed"}}', "utf-8")
+        result = self.register(["Alpha"], defer=True)
+        self.assertEqual("deferred", result["aspire"]["status"])
+        candidates = result["wiki"]["apphosts"]
+        self.assertEqual(self.cli("setup_lens.py", "apphost-candidates"), candidates)
+        self.assertCountEqual([s["kind"] for s in candidates["services"]],
+                              ["node", "python", "python", "java", "go", "rust", "container", "executable"])
+        self.assertEqual(["local/apphost.mts"], [s["path"] for s in candidates["existing"]])
+        queries = {row["path"]: row["queries"] for row in candidates["lookups"]}
+        self.assertEqual(["javascript", "redis"], queries["web/package.json"])
+        self.assertEqual(["postgres", "python"], queries["api/pyproject.toml"])
+        self.assertEqual(["php"], queries["site/composer.json"])
+        self.assertNotIn("private", str(queries))
+        self.assertNotIn("aspire", self.cli("setup_lens.py", "verify"))
+        self.assertFalse((self.home / "aspire").exists())
+
+    def test_setup_apphost_binds_and_diagrams_an_added_product_service(self):
+        project = '<Project Sdk="Microsoft.NET.Sdk.Web" />'
+        self.commit("initial", {"Api.csproj": project})
+        self.register(["Alpha", "Beta"], defer=True)
+        first = {"name": "dev", "product": self.products["Alpha"],
+                 "services": {"api": {"repository": self.repository, "path": "Api.csproj"}}}
+        draft = self.cli("setup_lens.py", "apphost-propose", json.dumps(first))
+        self.assertFalse((self.home / "aspire").exists())
+        self.cli("setup_lens.py", "apphost-approve", draft["revision"])
+        client = self.root / "client"
+        self.git(self.root, "init", "-q", "-b", "main", client.name)
+        (client / "package.json").write_text('{"scripts":{"start":"node server.js"}}', encoding="utf-8")
+        (client / "server.js").write_text("console.log('web')", encoding="utf-8")
+        self.git(client, "add", ".")
+        self.git(client, "commit", "-qm", "client")
+        added = self.cli("setup_lens.py", "sources", json.dumps({"paths": [str(client)]}))
+        added = self.cli("setup_lens.py", "select", added["revision"], json.dumps({str(client): ["Alpha"]}))
+        outcome = self.cli("setup_lens.py", "--skip-aspire", "approve", added["revision"])
+        candidates = outcome["wiki"]["apphosts"]["services"]
+        self.assertEqual(2, len(candidates))
+        client_service, = (item for item in candidates if item["path"] == "package.json")
+        client_service["launch"] = {"executable": "node", "args": ["server.js"]}
+        updated = dict(first, services={"web": client_service}, references={"web": ["api"]})
+        draft = self.cli("setup_lens.py", "apphost-propose", json.dumps(updated))
+        self.assertNotIn("mermaid", self.product_page().read_text("utf-8"))
+        self.cli("setup_lens.py", "apphost-approve", draft["revision"])
+        page = self.product_page().read_text("utf-8")
+        self.assertIn("../../aspire/dev/AppHost.csproj", page)
+        self.assertIn('["web"] --> s0["api"]', page)
+        self.assertNotIn("aspire/dev", self.product_page("Beta").read_text("utf-8"))
+        bindings = self.cli("setup_lens.py", "apphost-env", "dev")
+        self.assertEqual(set(bindings.values()), {str(client), str(self.repo)})
+        self.assertEqual([], self.refresh()["changed"])
+        self.assertFalse(self.git(client, "status", "--short"))
+        self.assertFalse(self.git(self.repo, "status", "--short"))
 
     def test_explicit_hidden_checkout_and_scanned_linked_worktree(self):
         hidden = self.root / ".hidden"

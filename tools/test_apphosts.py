@@ -9,7 +9,7 @@ from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / ".agents/skills/lens-flow/scripts"))
 
-from apphosts import MANIFEST, environment_for, managed, run_apphosts
+from apphosts import LEGACY_PROGRAM, MANIFEST, environment_for, managed, run_apphosts
 from registration import store
 from wiki_git import Checkout
 
@@ -118,6 +118,61 @@ class AppHostTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "edited files"):
             managed(self.home, "one")
         self.assertEqual(managed(self.home, "two"), [])
+
+    def test_add_polyglot_services_to_legacy_manifest_with_explicit_launch(self):
+        source = self.checkout_paths["web"]
+        (source / "package.json").write_text('{"scripts":{"start":"node server.js"}}', encoding="utf-8")
+        (source / "Dockerfile").write_text("FROM scratch\n", encoding="utf-8")
+        self.commit(source)
+        draft = self.run_apphost("propose", self.settings)
+        self.run_apphost("approve", revision=draft["revision"])
+        program = self.target / "Program.cs"
+        program.write_bytes(LEGACY_PROGRAM.encode())
+        settings = {"name": "dev", "product": "one", "services": {
+            "client": {"repository": "web", "path": "package.json", "kind": "node",
+                       "launch": {"executable": "node", "args": ["server.js"], "portEnv": "PORT"}},
+            "container": {"repository": "web", "path": "Dockerfile", "kind": "container",
+                          "launch": {"targetPort": 8080}},
+        }, "references": {"client": ["api", "container"]}}
+        draft = self.run_apphost("propose", settings)
+        self.assertEqual(program.read_bytes(), LEGACY_PROGRAM.encode())
+        result = self.run_apphost("approve", revision=draft["revision"])
+        manifest = result["apphost"]
+        self.assertEqual(manifest, managed(self.home, "one")[0])
+        self.assertIn("api", manifest["services"])
+        self.assertEqual(manifest["services"]["client"]["launch"]["args"], ["server.js"])
+        self.assertEqual(manifest["references"], {"client": ["api", "container"]})
+        self.assertIn(b"AddDockerfile", program.read_bytes())
+        self.assertNotIn(str(source), (self.target / MANIFEST).read_text())
+
+    def test_new_python_manifest_preserves_an_approved_entry_point(self):
+        path = self.checkout_paths["web"]
+        (path / "main.py").write_text("from fastapi import FastAPI", "utf-8")
+        self.commit(path)
+        service = {"repository": "web", "path": "main.py", "kind": "python",
+                   "launch": {"executable": "python", "args": ["main.py"]}}
+        draft = self.run_apphost("propose", dict(self.settings, services={"worker": service}))
+        self.run_apphost("approve", revision=draft["revision"])
+        (path / "pyproject.toml").write_text('[project]\ndependencies=["fastapi"]', "utf-8")
+        self.commit(path)
+        bindings = environment_for(self.home, "dev", {"web": Checkout(path)})
+        self.assertEqual([str(path)], list(bindings.values()))
+        proposal = self.run_apphost("propose", self.settings)["proposal"]
+        self.assertEqual("main.py", proposal["services"]["worker"]["path"])
+
+    def test_reject_unsafe_polyglot_launch_and_unobserved_kind(self):
+        source = self.checkout_paths["web"]
+        (source / "package.json").write_text('{"scripts":{"start":"node server.js"}}', encoding="utf-8")
+        self.commit(source)
+        service = {"repository": "web", "path": "package.json", "kind": "node",
+                   "launch": {"executable": "node", "args": ["C:/dev/private.js"]}}
+        settings = {"name": "dev", "product": "one", "services": {"client": service}}
+        with self.assertRaisesRegex(ValueError, "without local absolute paths"):
+            self.run_apphost("propose", settings)
+        service["launch"]["args"] = ["server.js"]
+        service["kind"] = "python"
+        with self.assertRaisesRegex(ValueError, "found on local main"):
+            self.run_apphost("propose", settings)
 
     def test_reject_product_leak_stale_sources_and_unmanaged_target(self):
         with self.assertRaisesRegex(ValueError, "registered to this product"):

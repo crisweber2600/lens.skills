@@ -74,7 +74,7 @@ def validate(record, repositories, checkouts):
                 "Each section needs reviewed text and source paths.")
         text, paths = section["text"], section["paths"]
         require(isinstance(text, str) and text.isprintable() and text.strip() and len(text) <= 4096
-                and not re.search(r"(?i)(?:[a-z]:[\\/]|(?:^|\s)/(?:home|users|var|tmp)/|\.lens[/\\]|"
+                and not re.search(r"(?i)(?:\b[a-z]:[\\/]|\\\\|(?:^|\s)/(?:home|users|var|tmp)/|\.lens[/\\]|"
                                   r"://[^/\s]+@|-----BEGIN .*PRIVATE KEY)", text),
                 "Use a single shareable paragraph without private paths, session references or credentials.")
         require(isinstance(paths, list) and 1 <= len(paths) <= 30

@@ -74,9 +74,10 @@ def after_setup(home, response, *, documents=None):
     try:
         outcome = once(home, documents=documents)
         warnings = outcome["warnings"]
-        response["wiki"] = {"index": "wiki/README.md", "pending": outcome.get("documentation", []),
+        pending = outcome.get("documentation", [])
+        response["wiki"] = {"index": "wiki/README.md", "pending": pending,
                             "apphosts": outcome.get("apphosts", {}),
-                            "status": "incomplete" if warnings else "indexed"}
+                            "status": "incomplete" if warnings else "indexed" if pending else "current"}
     except (ImportError, OSError, ValueError, KeyError, TypeError, RuntimeError) as error:
         if documents is not None:
             raise

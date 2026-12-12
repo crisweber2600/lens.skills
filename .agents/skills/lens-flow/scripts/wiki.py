@@ -9,6 +9,7 @@ from pathlib import Path
 
 import apphosts
 from inventory import _folder
+from polyglot import runtime
 from registration import digest, encode, local, read_map, require, unique_fields
 import wiki_documents as documentation
 from wiki_evidence import KEY, evidence, resolve_release, string, valid_event
@@ -325,7 +326,7 @@ def _feature(lines, key, rows, checkout, ledger, finding):
 
 
 def _service_map(home, product, members, discovery, lines, finding, warn):
-    services = {(row["repository"], row["path"]) for row in discovery["services"]
+    services = {(row["repository"], row["path"]): runtime(row) for row in discovery["services"]
                 if row["repository"] in members}
     existing = [row for row in discovery["existing"] if row["repository"] in members]
     try:
@@ -352,16 +353,18 @@ def _service_map(home, product, members, discovery, lines, finding, warn):
             if (repo, path) not in services:
                 status = " · Project unavailable on current local main"
                 finding("discrepancy", f"Recheck Aspire resource {resource} in {name} against {path}.")
-            lines.append(f"- {_code(resource)} · {_plain(members[repo]['name'])} · {_code(path)}{status}")
+            lines.append(f"- {_code(resource)} · {runtime(service)} · {_plain(members[repo]['name'])} · {_code(path)}{status}")
         edges = [(a, b) for a, refs in sorted(host["references"].items()) for b in sorted(refs)]
         if edges:
             nodes = {n: f"s{i}" for i, n in enumerate(sorted(host["services"]))}
             lines.extend(("", "References point from the caller to its dependency.", "", "```mermaid", "flowchart LR"))
             lines.extend(f'    {nodes[a]}["{a}"] --> {nodes[b]}["{b}"]' for a, b in edges)
             lines.append("```")
-    if services - configured:
+    remaining = services.keys() - configured
+    if remaining:
         lines.extend(("", "### Service projects to review", ""))
-        lines.extend(f"- {_plain(members[repo]['name'])} · {_code(path)}" for repo, path in sorted(services - configured))
+        lines.extend(f"- {services[repo, path]} · {_plain(members[repo]['name'])} · {_code(path)}"
+                     for repo, path in sorted(remaining))
 
 
 def refresh(home: Path, *, product: str | None = None, documents=None) -> dict:
@@ -502,9 +505,7 @@ def refresh(home: Path, *, product: str | None = None, documents=None) -> dict:
         for key, repo in sorted(repositories.items()):
             name = _plain(repo["name"])
             if key in checkouts or _readable_page(wiki, key):
-                review = reviews.get((key, None))
-                detail = _plain(review["sections"]["purpose"]["text"]) if review else (
-                    "Source review pending" if key in checkouts else "Local main unavailable")
+                detail = "Code and verification" if key in checkouts else "Local main unavailable"
                 lines.append(f"- [{name}](repositories/{key}.md) · {detail}")
             else:
                 lines.append(f"- {name} · Local main unavailable")

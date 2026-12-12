@@ -19,6 +19,10 @@ Feature: A copied Lens skill keeps methods and sessions local
       | methods/bmad/document-repositories/METHOD.md |
       | methods/pocock/writing-for-agents/METHOD.md  |
       | methods/pstack/technical-writing/METHOD.md  |
+      | scripts/aspire_catalog.py                   |
+      | scripts/aspire_setup.py                     |
+      | scripts/polyglot.py                         |
+      | references/aspire-integrations.md           |
 
   Scenario: The inventory must include the grilling method even when the file is present
     When I remove only the grilling entry from the bundled file list
