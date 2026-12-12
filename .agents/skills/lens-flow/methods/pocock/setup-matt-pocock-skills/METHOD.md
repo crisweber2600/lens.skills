@@ -1,0 +1,10 @@
+# Set up Matt Pocock's methods
+
+Use the selected checkout's conventions before drafting a spec or tickets. Gather them during [Setup Lens](../../../../setup-lens/SKILL.md) and reuse them during Lens Flow. When working without a Home Repo map, use the same inspection during project discovery. On resume, reuse previously recorded choices and revisit only evidence that changed or a choice the user wants to change.
+
+1. Read the project agent instructions and any existing `docs/agents/` configuration. Find the issue tracker and its ticket conventions. A Git remote shows the hosting service. Look for project instructions or user direction to identify where work is actually tracked.
+2. Find the domain glossary and applicable ADRs. Follow the existing layout, including legacy `CONTEXT.md` names. For a single bounded context without a layout, use a root glossary and `docs/adr/` as recommended locations. In a repository with multiple contexts, identify the relevant context through its glossary map and use its local ADRs.
+3. Reuse the project's ticket template and triage vocabulary when relevant. For a tracker with triage, map its existing labels to the roles `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, and `wontfix` where applicable. Carry over conventions for acceptance criteria, dependencies, and parent references. Lens readiness depends on actual blockers and implementation authority.
+4. Record applicable tracker, triage and domain doc choices in Setup Lens's workflow configuration, or in topic notes for a standalone checkout. Use the existing agent docs and ticket templates as evidence. Lens keeps its working spec and tickets under the selected topic. If a missing or conflicting convention affects the work, recommend a choice with the evidence and settle it in the existing conversation.
+
+The methods ship with Lens. Use existing project configuration in place. Any requested shared configuration change calls for a reviewed local edit. Tracker writes, label creation, and remote changes each need explicit authorization.

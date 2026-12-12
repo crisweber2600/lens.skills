@@ -12,7 +12,7 @@ REFRESH_FILES = ("SKILL.md", "agents/openai.yaml")
 SETUP_HELPERS = ("scripts/inventory.py", "scripts/setup_lens.py", "scripts/registration.py")
 REQUIRED = (
     "SKILL.md", "scripts/bundle.py", "scripts/flow.py",
-    "scripts/journey.py", "scripts/continuity.py",
+    "scripts/journey.py", "scripts/continuity.py", "scripts/workflow_settings.py",
     "scripts/proof.py", "scripts/refresh.py", "scripts/remotes.py", "scripts/wiki.py",
     "scripts/wiki_git.py", "scripts/wiki_evidence.py", "references/proof.md", "references/wiki.md",
     "references/brainstorm.md", "references/decide.md", "references/build.md", "references/journey.md",
@@ -20,10 +20,11 @@ REQUIRED = (
     "methods/bmad/brainstorming/scripts/brain.py", "methods/bmad/brainstorming/scripts/frontmatter.py",
     "methods/bmad/brainstorming/assets/brain-methods.csv", "methods/bmad/review/lens-adversarial.md",
     *(f"methods/pocock/{name}/METHOD.md" for name in
-      ("grill-with-docs", "grilling", "domain-modeling", "wayfinder", "prototype", "research")),
+      ("grill-with-docs", "grilling", "domain-modeling", "wayfinder", "prototype", "research",
+       "setup-matt-pocock-skills", "to-spec", "to-tickets")),
     PSTACK,
     *(f"methods/pstack/{name}/METHOD.md" for name in
-      ("architect", "tdd", "create-verification-skill", "maintain-verification-skill")),
+      ("architect", "tdd", "create-verification-skill", "maintain-verification-skill", "setup-pstack")),
 )
 
 

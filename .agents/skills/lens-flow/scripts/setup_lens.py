@@ -11,6 +11,7 @@ from bundle import check_setup_install
 from inventory import discover
 from registration import Registration, locked, require, unique_fields
 from remotes import collect_sources, git_url
+from workflow_settings import setup_workflow
 
 
 def validate_selection(selection, candidates):
@@ -106,6 +107,9 @@ def run(args):
     home = Path.cwd().resolve()
     with locked(home, args.topic):
         manager = Registration(home, args.topic)
+        if args.action.startswith("workflow-"):
+            settings = read_json(args.settings) if args.action == "workflow-propose" else None
+            return setup_workflow(manager, args.action, settings, getattr(args, "revision", None))
         if args.action in ("scan", "sources", "empty"):
             if manager.state.exists():
                 require(manager.load()["status"] != "saving", "Resume the interrupted save first.")
@@ -162,6 +166,10 @@ def main():
     actions = parser.add_subparsers(dest="action", required=True)
     actions.add_parser("scan").add_argument("folder")
     actions.add_parser("sources").add_argument("sources", help="JSON object, or - for standard input")
+    for command in ("workflow-show", "workflow-verify", "workflow-resume"):
+        actions.add_parser(command)
+    actions.add_parser("workflow-propose").add_argument("settings", help="JSON object, or - for standard input")
+    actions.add_parser("workflow-approve").add_argument("revision")
     for command in ("empty", "show", "verify", "resume"):
         actions.add_parser(command)
     for command in ("select", "clarify", "approve", "restart"):

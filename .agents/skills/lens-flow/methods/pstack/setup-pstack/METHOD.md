@@ -1,0 +1,12 @@
+# Configure PStack for Lens
+
+Use this method from [Setup Lens](../../../../setup-lens/SKILL.md) for the selected Home Repo. The [source and license](../PROVENANCE.md) identify the upstream model setup method.
+
+1. Inspect project instructions and any project-local PStack configuration already in use. Use the project’s current roles and choices as evidence. If earlier role names or unsupported models appear, show the relevant discrepancy for a decision before saving.
+2. Check the model IDs and reasoning levels the host's delegate tool supports when that information is available. Treat a user-confirmed, available model as an optional override. Where the host or future users may vary, leave the setting unset or record `inherit-parent` or `auto` to use the active session. Never guess a provider or model name.
+3. Review the choices that matter for the project's roles, the default effort, and any ordered panels. Bundle that review with the workflow proposal so people can approve it alongside tracker and documentation settings. An empty PStack section lets the project instructions and active host govern delegation.
+4. Preserve these decisions in the approved project workflow. When using a configured role during development, resolve the relevant product settings, check the active host still supports the choice, and omit the model or effort override when the session is to supply it. Keep delegation within the user's and host's permissions. Use a supported choice confirmed by the user if a configured override is unavailable.
+
+Use strings for individual roles. The upstream roles are `feature, refactoring` (combined or individually), `bug-fix`, `perf-issue`, `hillclimb`, `judgment and prose`, `strongest judgment`, `swarm workers`, `thermos reviewers` and `no-comments reviewer`. Use ordered arrays for `arena runners`, `arena cross-judge pool` and `interrogate reviewers`. For a panel, each entry supplies one slot. For Arena judging, the separate cross-judge pool supplies eligible choices in preference order.
+
+Append a per-entry reasoning level with the syntax `model @high` when supported. Set the scope's default effort to `session` to inherit the active session, or to a level the host supports. When the project already has a verification harness, carry it into the development proof plan. When a later delivery needs a reusable harness, use the bundled [verification method](../create-verification-skill/METHOD.md).

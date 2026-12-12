@@ -25,6 +25,9 @@ methods/pocock/prototype/LOGIC.md
 methods/pocock/prototype/METHOD.md
 methods/pocock/prototype/UI.md
 methods/pocock/research/METHOD.md
+methods/pocock/setup-matt-pocock-skills/METHOD.md
+methods/pocock/to-spec/METHOD.md
+methods/pocock/to-tickets/METHOD.md
 methods/pocock/wayfinder/METHOD.md
 methods/pstack/architect/METHOD.md
 methods/pstack/create-verification-skill/METHOD.md
@@ -40,6 +43,7 @@ methods/pstack/poteto-mode/references/licenses/LICENSE-cursor-team-kit
 methods/pstack/poteto-mode/references/licenses/LICENSE-thermos
 methods/pstack/poteto-mode/references/licenses/NOTICE.md
 methods/pstack/PROVENANCE.md
+methods/pstack/setup-pstack/METHOD.md
 methods/pstack/tdd/METHOD.md
 methods/SOURCES.md
 references/brainstorm.md
@@ -61,4 +65,5 @@ scripts/setup_lens.py
 scripts/wiki.py
 scripts/wiki_evidence.py
 scripts/wiki_git.py
+scripts/workflow_settings.py
 SKILL.md
