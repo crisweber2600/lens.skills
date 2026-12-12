@@ -104,8 +104,9 @@ def timestamp(receipt, field):
     return time.timestamp()
 
 
-def current_receipt(folder, case, fingerprint, source_hashes):
-    receipt, digest = read_json(file_at(folder, f"{case}.json"))
+def current_receipt(folder, case, fingerprint, source_hashes, *, integrated=False):
+    path = f"integration/{case}.json" if integrated else f"{case}.json"
+    receipt, digest = read_json(file_at(folder, path))
     require(
         receipt.get("case") == case and receipt.get("brief") == fingerprint
         and receipt.get("cwd") == str(Path.cwd())
@@ -363,13 +364,14 @@ def add_commands(actions):
         action.add_argument("name")
         action.add_argument("--journey")
         if command == "attest":
+            action.add_argument("--integrated", action="store_true")
             action.add_argument("case")
         if command != "report":
             action.add_argument("manifest")
 
 
-def observed_case(folder, plan, case, fingerprint, source_hashes, dependencies=None):
-    receipt, digest = current_receipt(folder, case, fingerprint, source_hashes)
+def observed_case(folder, plan, case, fingerprint, source_hashes, dependencies=None, *, integrated=False):
+    receipt, digest = current_receipt(folder, case, fingerprint, source_hashes, integrated=integrated)
     if dependencies is not None:
         require(receipt.get("prerequisites", {}) == dependencies, "Ticket prerequisites changed. Repeat the check.")
     name = observation_name(case, receipt)
@@ -391,7 +393,8 @@ def run(args, folder, plan, fingerprint, source_hashes, *, accepted=None, prereq
         case = args.case
         require(case in examples, "Unknown example for this journey.")
         data, _ = read_json(file_at(folder, args.manifest, "evidence"))
-        receipt, digest = current_receipt(folder, case, fingerprint, source_hashes)
+        receipt, digest = current_receipt(folder, case, fingerprint, source_hashes,
+                                          integrated=getattr(args, "integrated", False))
         if prerequisites is not None:
             require(receipt.get("prerequisites", {}) == prerequisites, "Ticket prerequisites changed. Repeat the check.")
         validate_observation(folder, data, receipt)
@@ -403,16 +406,19 @@ def run(args, folder, plan, fingerprint, source_hashes, *, accepted=None, prereq
 
     receipts, observed = {}, {}
     require(examples, "No reviewed cases in this scope.")
+    required = {name: item["digest"] for name, item in accepted.items()} if accepted else None
     for case in examples:
-        receipt, data, sha256 = observed_case(folder, plan, case, fingerprint, source_hashes)
+        if accepted:
+            require((folder / "integration" / f"{case}.json").is_file(),
+                    f"Repeat check and attest with --integrated for {case} after ticket acceptance.")
+        receipt, data, sha256 = observed_case(folder, plan, case, fingerprint, source_hashes,
+                                              required, integrated=bool(accepted))
         receipts[case] = receipt
         observed[case] = dict(data=data, sha256=sha256, file=observation_name(case, receipt))
 
     bindings = {case: row["sha256"] for case, row in observed.items()}
     binding = dict(scope=identity, observations=bindings)
     if accepted:
-        reviewed = {k: v for ticket in accepted.values() for k, v in ticket["observations"].items()}
-        require(reviewed == bindings, "Ticket evidence changed during review. Recheck the current board.")
         binding["tickets"] = accepted
     key = checksum(encoded(binding))
     basename = f"verified-{key}"
@@ -425,8 +431,16 @@ def run(args, folder, plan, fingerprint, source_hashes, *, accepted=None, prereq
         review, _ = read_json(file_at(folder, args.manifest, "evidence"))
     verify_review(folder, plan, review, receipts, observed, basename)
     for case, receipt in receipts.items():
-        current, _ = current_receipt(folder, case, fingerprint, source_hashes)
+        current, _ = current_receipt(folder, case, fingerprint, source_hashes, integrated=bool(accepted))
         require(current == receipt, f"{case} changed during proof review. Inspect the latest check.")
+    if accepted:
+        reviewed = {k: v for ticket in accepted.values() for k, v in ticket["observations"].items()}
+        for case, expected in reviewed.items():
+            original, _, actual = observed_case(folder, plan, case, fingerprint, source_hashes)
+            require(expected == actual and original["run"] != receipts[case]["run"],
+                    "Ticket evidence changed or reused. Recheck the current board.")
+            require(all(original["sources"].items() <= row["sources"].items() for row in receipts.values()),
+                    "Integrated checks must cover all accepted ticket sources.")
     markdown = render(identity, plan, observed, review)
     final_bytes = encoded(dict(**binding, review=review))
     report_name = f"verified-{checksum(final_bytes)}.md"

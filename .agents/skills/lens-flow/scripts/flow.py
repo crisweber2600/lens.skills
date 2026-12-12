@@ -211,15 +211,16 @@ def sources(folder, paths):
     return result
 
 
-def check(folder, case, command, fingerprint, watched, prerequisites=None):
+def check(folder, case, command, fingerprint, watched, prerequisites=None, integrated=False):
     require(command, "Supply a check command after --")
     run_id = uuid.uuid4().hex
     record = dict(brief=fingerprint, case=case, command=command, cwd=str(Path.cwd()), run=run_id,
                   started=datetime.now(timezone.utc).isoformat(), exit=None)
     if prerequisites:
         record["prerequisites"] = prerequisites
-    path = local(folder / f"{case}.json")
-    archive = private_dir(private_dir(folder, "attempts"), case)
+    target = private_dir(folder, "integration") if integrated else folder
+    path = local(target / f"{case}.json")
+    archive = private_dir(private_dir(target, "attempts"), case)
     with refresh.exclusive(archive, "receipt.lock", wait=True):
         if path.exists():
             old = json.loads(path.read_bytes())
@@ -294,7 +295,10 @@ def run(args):
     raw = plan_path.read_text("utf-8")
     plan = yaml.safe_load(raw)
     todo = next_step(plan)
-    if continuity.invalidate_changed(topic, plan):
+    if args.action == "tracker":
+        require(all("depends_on" not in item or item["depends_on"] == continuity.basis(plan["decisions"], name)
+                    for name, item in plan["decisions"].items()), "Decisions changed. Resume the topic first.")
+    elif continuity.invalidate_changed(topic, plan):
         raw = plan_path.read_text("utf-8")
         todo = next_step(plan)
     if getattr(args, "edit_plan", False):
@@ -302,6 +306,8 @@ def run(args):
     if args.action == "journey":
         return journey.create(topic, plan, args)
     scoped = folder != topic
+    integrated = getattr(args, "integrated", False)
+    require(not integrated or scoped, "Use --integrated only with a multi-ticket journey.")
     if scoped:
         plan = journey.selection(folder, plan)
         todo = next_step(plan)
@@ -355,20 +361,19 @@ def run(args):
     if args.action == "status" and not current:
         print("No current brief. Confirm review and development scope before handoff.")
         return
-    require(current or (scoped and args.action == "link-ticket" and not path.exists()),
-            "Missing or stale brief. Review the plan and run handoff.")
-    fingerprint = digest(brief)
-    prerequisites = None
-    accepted = None
     if scoped and args.action == "link-ticket":
         packet = plan["delivery"]
         tickets.link(folder, packet, args.ticket, args.ref)
-        packet["references"] = tickets.links(folder, packet)
-        raw = yaml.safe_dump(plan, sort_keys=False, allow_unicode=True)
-        if current:
+        if current and "development" in plan["journey"]["approvals"]:
+            packet["references"] = tickets.links(folder, packet)
+            raw = yaml.safe_dump(plan, sort_keys=False, allow_unicode=True)
             continuity.write_text(path, brief_for(folder, raw, args, reviewed))
         print(f"Recorded {args.ref} against {args.ticket}.")
         return
+    require(current, "Missing or stale brief. Review the plan and run handoff.")
+    fingerprint = digest(brief)
+    prerequisites = None
+    accepted = None
     if scoped and args.action not in ("status", "review"):
         rows = tickets.board(folder, plan, fingerprint, sources, args if args.action == "accept-ticket" else None)
         cleared = len(rows) == 1 or all(row["state"] == "accepted" for row in rows)
@@ -379,7 +384,16 @@ def run(args):
             accepted = {row["id"]: row["acceptance"] for row in rows}
         if args.action in ("finish", "report"):
             require(cleared, "Obtain independent acceptance of every ticket before integrated verification.")
-        if args.action in ("check", "attest"):
+        if integrated:
+            require(accepted, "Accept every ticket in a multi-ticket journey before integrated checks.")
+            prerequisites = {name: item["digest"] for name, item in accepted.items()}
+            if args.action == "check":
+                # Watch the union of implementation and test files for every ticket.
+                for case in plan["examples"]:
+                    receipt, _ = proof.current_receipt(folder, case, fingerprint, sources)
+                    args.source.extend(receipt["sources"])
+                args.source = sorted(set(args.source))
+        elif args.action in ("check", "attest"):
             prerequisites = tickets.dependencies(rows, args.case)
         if args.action in ("board", "accept-ticket"):
             verified = False
@@ -403,7 +417,7 @@ def run(args):
         return
     if args.action == "check":
         require(args.case in plan["examples"], "Unknown example.")
-        return check(folder, args.case, args.command, fingerprint, args.source, prerequisites)
+        return check(folder, args.case, args.command, fingerprint, args.source, prerequisites, integrated)
     print(f"PStack | {path} | saved checks for this brief")
     for case in plan["examples"]:
         receipt = local(folder / f"{case}.json")
@@ -459,6 +473,7 @@ def main():
     commands["review"].add_argument("--by", type=nonempty, required=True)
     commands["review"].add_argument("--result", type=nonempty, required=True)
     commands["check"].add_argument("--source", action="append", default=[])
+    commands["check"].add_argument("--integrated", action="store_true")
     commands["check"].add_argument("case")
     commands["check"].add_argument("command", nargs=argparse.REMAINDER)
     return run(parser.parse_args())

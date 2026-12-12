@@ -160,6 +160,19 @@ def review_key(folder, plan, previous):
     return key(dict(folder=identity(folder), plan=plan, through_architecture=previous))
 
 
+def read_approval(folder, stage, current, *, optional=False):
+    path = local(local(folder / "approvals") / f"{stage}.json")
+    if optional and not path.exists():
+        return None
+    require(path.exists(), f"Present and approve {stage} first.")
+    approval = json.loads(path.read_bytes())
+    if optional and approval["inputs"] != current:
+        return None
+    require(approval["inputs"] == current and approval["stage"] == stage and approval["by"]
+            and approval["reason"], f"Missing or stale {stage} approval. Present the current revision.")
+    return approval
+
+
 def chain(folder, plan, validate, target=None, *, create=False):
     plan.pop("delivery", None)
     previous = ""
@@ -172,11 +185,7 @@ def chain(folder, plan, validate, target=None, *, create=False):
         current = stage_inputs(folder, plan, stage, previous, validate)
         if stage == target:
             return current
-        path = local(local(folder / "approvals") / f"{stage}.json")
-        require(path.exists(), f"Present and approve {stage} first.")
-        approval = json.loads(path.read_bytes())
-        require(approval["inputs"] == current and approval["stage"] == stage and approval["by"]
-                and approval["reason"], f"Missing or stale {stage} approval. Present the current revision.")
+        approval = read_approval(folder, stage, current)
         previous = key(approval)
         approvals[stage] = approval
     return previous, approvals
@@ -208,8 +217,12 @@ def ready(folder, plan, args, validate):
     check = review_key(folder, plan, revision)
     if args.action != "review":
         # Tracker review can happen before implementation is authorized.
-        if args.action != "tracker" and not (args.action == "link-ticket" and not (folder / "brief.md").exists()):
-            revision, approvals = chain(folder, plan, validate, "all")
+        if args.action != "tracker":
+            current = stage_inputs(folder, plan, "development", revision, validate)
+            approval = read_approval(folder, "development", current, optional=args.action == "link-ticket")
+            if approval:
+                revision = key(approval)
+                approvals["development"] = approval
         plan["delivery"]["references"] = tickets.links(folder, plan["delivery"])
     plan["journey"].update(revision=revision, approvals=approvals, product=product(folder.parent.parent),
                            tracker_namespace=read_scope(folder).get("tracker_namespace"),

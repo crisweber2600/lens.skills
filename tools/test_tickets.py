@@ -101,15 +101,19 @@ class TicketDeliveryTest(unittest.TestCase):
     def states(self):
         return {ticket["id"]: ticket["state"] for ticket in json.loads(self.scoped("board"))["tickets"]}
 
-    def check(self, case, fails=False):
-        capture = self.journey / f"evidence/{case}.txt"
-        output = self.scoped("check", "--source", "trial.py", case, "--", sys.executable,
+    def check(self, case, fails=False, integrated=False):
+        evidence = "evidence/combined" if integrated else "evidence"
+        capture = self.journey / evidence / f"{case}.txt"
+        options = ["--integrated"] if integrated else ["--source", "trial.py"]
+        output = self.scoped("check", *options, case, "--", sys.executable,
                              "-B", "trial.py", str(SCRIPTS / "setup_lens.py"), case, str(capture),
                              STALE, fails=fails)
         if fails:
             self.assertFalse(capture.exists(), output)
             return
-        receipt = json.loads((self.journey / f"{case}.json").read_bytes())
+        folder = self.journey / "integration" if integrated else self.journey
+        receipt = json.loads((folder / f"{case}.json").read_bytes())
+        self.assertIn("trial.py", receipt["sources"])
         self.assertEqual(receipt["exit"], 0)
         return capture, receipt["run"]
 
@@ -207,8 +211,24 @@ class TicketDeliveryTest(unittest.TestCase):
         (evidence / "review.json").write_text(json.dumps(review), encoding="utf-8")
         self.scoped("dispatch", fails=True)
         self.scoped("finish", "evidence/review.json", fails=True)
+        (evidence / "combined").mkdir()
+        self.check("success", fails=True, integrated=True)
         self.scoped("accept-ticket", "reject", "--by", "Ticket reviewer", "--result", downstream)
-        self.scoped("finish", "evidence/review.json")
+        self.assertIn("--integrated", self.scoped("finish", "evidence/review.json", fails=True))
+        for case, initial in (("success", run), ("boundary", second_run)):
+            _, combined_run = self.check(case, integrated=True)
+            self.assertNotEqual(initial, combined_run)
+            observation = json.loads((evidence / f"{case}.json").read_bytes())
+            observation.update(run=combined_run, capture=descriptor(f"evidence/combined/{case}.txt"))
+            manifest = f"evidence/combined/{case}.json"
+            (self.journey / manifest).write_text(json.dumps(observation), encoding="utf-8")
+            sha = self.scoped("attest", "--integrated", case, manifest).split()[-1]
+            review["checks"][case]["observation"] = sha
+            if case == "success":
+                review["recording"].update(descriptor("evidence/combined/journey.txt"), run=combined_run)
+        self.scoped("finish", "evidence/review.json", fails=True)
+        (evidence / "combined/review.json").write_text(json.dumps(review), encoding="utf-8")
+        self.scoped("finish", "evidence/combined/review.json")
         self.assertIn("Verified journey", self.scoped("report"))
         self.assertEqual(self.states(), {"save": "verified", "reject": "verified"})
         final, = (self.journey / "verification").glob("verified-*.json")
@@ -272,6 +292,17 @@ class TicketDeliveryTest(unittest.TestCase):
         self.assertEqual(row["ref"], reference)
         self.scoped("handoff")
         self.assertIn(reference, (self.journey / "brief.md").read_text(encoding="utf-8"))
+        before = (self.journey / "brief.md").read_bytes()
+        self.write_work(self.definitions())
+        self.scoped("tickets")
+        self.review()
+        self.scoped("link-ticket", "save", "--ref", reference)
+        self.assertEqual(json.loads(self.scoped("tracker"))["tickets"][0]["ref"], reference)
+        self.assertEqual((self.journey / "brief.md").read_bytes(), before)
+        self.scoped("dispatch", fails=True)
+        self.approve("development")
+        self.scoped("handoff")
+        self.assertEqual(json.loads(self.scoped("dispatch"))["ticket"]["ref"], reference)
         settings["defaults"]["tracker"]["destination"] = "another/project"
         (self.home / "lens-workflow.json").write_text(json.dumps(settings), encoding="utf-8")
         self.scoped("dispatch", fails=True)

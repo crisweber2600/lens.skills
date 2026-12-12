@@ -4,7 +4,16 @@ Run these commands from the target project root with the local Lens Flow helper.
 
 ## Record the real result
 
-For a journey use [the ticket board](tickets.md#deliver-one-ready-ticket) to select ready work. Attest the assigned examples before seeking independent ticket acceptance. For a multi-ticket journey, record each acceptance in dependency order. Rerunning a prerequisite check reopens dependent evidence. Run all cases against the integrated revision before final review. `finish` and `report` check the current multi-ticket acceptances as well as the journey evidence.
+For a journey use [the ticket board](tickets.md#deliver-one-ready-ticket) to select ready work. Attest the assigned examples before seeking independent ticket acceptance. For a multi-ticket journey, record each acceptance in dependency order. Rerunning a prerequisite check reopens dependent evidence.
+
+**For multiple tickets**, once the board shows every ticket accepted, run every case again against the assembled change. Add `--integrated` to both `check` and `attest`. Keep fresh captures, observations and a new recording of the integrated success run. Use the integrated observation hashes for the final independent review. For example, for one case run these commands with actual files and a trusted assertion.
+
+```text
+flow check <topic> --journey <id> --integrated --source <additional-file> success -- <command>
+flow attest <topic> --journey <id> --integrated success evidence/combined/success.json
+```
+
+The integrated commands automatically watch all sources from the individual tickets. Include any additional integration sources with `--source`. Receipts live under `integration/`, separately from the original ticket checks. `finish` and `report` require current ticket acceptances and distinct integrated runs. A single ticket uses the normal checks below once.
 
 For a scoped journey insert `--journey <id>` immediately after `<topic>` in **every** command below. For example, use `flow check <topic> --journey <id> --source <file> success -- <command>` and `flow attest <topic> --journey <id> success evidence/observation.json`. Use `repo:<repo-id>:relative/path` to watch a registered checkout. These commands run from the Home Repo. Run the trusted driver in the correct checkout and observe the real downstream state.
 
