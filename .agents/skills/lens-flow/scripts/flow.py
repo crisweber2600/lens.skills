@@ -25,6 +25,7 @@ import refresh
 import journey
 import tickets
 import continuity
+from workflow_settings import for_delivery
 from registration import local, private_dir, protect, read_map, store
 
 BMAD = SKILL / "methods/bmad/brainstorming"
@@ -262,6 +263,10 @@ def run(args):
         return
     topic = folder
     plan_path = folder / "plan.yaml"
+    if args.action == "workflow":
+        require(folder.is_dir(), "Missing topic. Start it first.")
+        print(json.dumps(for_delivery(Path.cwd(), journey.product(topic)), ensure_ascii=False))
+        return
     if args.action == "status":
         require(folder.is_dir(), "Missing topic. Start it first.")
         refresh.session_refresh(Path.cwd().resolve(), folder, args.product)
@@ -344,23 +349,25 @@ def run(args):
         print(f"Use {path} with the bundled PStack method at {SKILL / PSTACK}.")
         return
     current = path.exists() and path.read_text("utf-8") == brief
-    if args.action == "status" and not current:
-        print("No current brief. Confirm review and development scope before handoff.")
-        return
-    require(current, "Missing or stale brief. Review the plan and run handoff.")
-    fingerprint = digest(brief)
-    prerequisites = None
-    accepted = None
     if scoped and args.action == "tracker":
         print(json.dumps(tickets.tracker_preview(folder, plan), ensure_ascii=False))
         return
+    if args.action == "status" and not current:
+        print("No current brief. Confirm review and development scope before handoff.")
+        return
+    require(current or (scoped and args.action == "link-ticket" and not path.exists()),
+            "Missing or stale brief. Review the plan and run handoff.")
+    fingerprint = digest(brief)
+    prerequisites = None
+    accepted = None
     if scoped and args.action == "link-ticket":
         packet = plan["delivery"]
         tickets.link(folder, packet, args.ticket, args.ref)
         packet["references"] = tickets.links(folder, packet)
         raw = yaml.safe_dump(plan, sort_keys=False, allow_unicode=True)
-        continuity.write_text(path, brief_for(folder, raw, args, reviewed))
-        print(f"Recorded {args.ref} against {args.ticket}. Revalidate the revised brief.")
+        if current:
+            continuity.write_text(path, brief_for(folder, raw, args, reviewed))
+        print(f"Recorded {args.ref} against {args.ticket}.")
         return
     if scoped and args.action not in ("status", "review"):
         rows = tickets.board(folder, plan, fingerprint, sources, args if args.action == "accept-ticket" else None)
@@ -425,7 +432,7 @@ def main():
     refresh.options(actions.add_parser("refresh", help="Refresh local Home Repo evidence once."))
     actions.add_parser("methods", help="Check and list the local methods that ship with Lens.")
     commands = {}
-    for name in ("start", "note", "plan", "status", "review", "handoff", "check"):
+    for name in ("start", "note", "plan", "status", "workflow", "review", "handoff", "check"):
         commands[name] = actions.add_parser(name)
         commands[name].add_argument("name")
     start = commands["start"]

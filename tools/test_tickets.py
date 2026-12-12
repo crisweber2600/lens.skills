@@ -277,6 +277,39 @@ class TicketDeliveryTest(unittest.TestCase):
         self.scoped("dispatch", fails=True)
         self.scoped("tracker", fails=True)
 
+    def test_reviewed_tracking_isolated_by_project_before_build_approval(self):
+        root = self.home
+        parents = set()
+        for project in ("first", "second"):
+            with self.subTest(project=project):
+                self.home = root / project
+                self.home.mkdir()
+                subprocess.run(["git", "init", "-q"], cwd=self.home, env=self.env, check=True)
+                self.topic = self.home / ".lens/delivery"
+                self.journey = self.topic / "journeys/register"
+                tracker = {"kind": "linear", "destination": "orchard/ENG"}
+                (self.home / "lens-workflow.json").write_text(
+                    json.dumps({"version": 1, "defaults": {"tracker": tracker}}), encoding="utf-8")
+                self.prepare()
+                self.assertEqual(json.loads(self.flow("workflow"))["tracker"], tracker)
+                self.scoped("tickets")
+                self.scoped("tracker", fails=True)
+                self.scoped("link-ticket", "t1", "--ref", "ENG-3", fails=True)
+                self.review()
+                packet = json.loads(self.scoped("tracker"))
+                self.assertNotIn(self.home.as_posix(), str(packet))
+                self.assertNotIn(packet["parent"], parents)
+                parents.add(packet["parent"])
+                self.scoped("link-ticket", "t1", "--ref", "ENG-3")
+                self.assertEqual(json.loads(self.scoped("tracker"))["tickets"][0]["ref"], "ENG-3")
+                self.scoped("dispatch", fails=True)
+                self.scoped("handoff", fails=True)
+                self.assertFalse((self.journey / "brief.md").exists())
+                self.approve("development")
+                self.scoped("handoff")
+                self.assertEqual(json.loads(self.scoped("tracker"))["parent"], packet["parent"])
+                self.assertEqual(json.loads(self.scoped("dispatch"))["ticket"]["ref"], "ENG-3")
+
     def test_issue_references_stay_within_one_queue_and_cannot_alias_a_sibling(self):
         self.prepare()
         self.write_work(self.definitions())

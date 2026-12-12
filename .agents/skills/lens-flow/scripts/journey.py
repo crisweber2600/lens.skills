@@ -8,7 +8,7 @@ import uuid
 
 from continuity import ancestors, identity, key, progress, stamp
 from proof import file_at, relative_components
-from registration import local, private_dir, require, store
+from registration import local, private_dir, read_map, require, store
 import tickets
 
 
@@ -80,7 +80,8 @@ def create(topic, plan, args):
     require(args.recording != "transcript" or args.exception, "Record the approved reason for a transcript.")
     private_dir(topic, "journeys")
     folder.mkdir(mode=0o700)
-    store(folder / "scope.json", dict(scope=identity(folder), id=folder.name, decisions=args.decision,
+    store(folder / "scope.json", dict(scope=identity(folder), id=folder.name, tracker_namespace=uuid.uuid4().hex,
+                                     decisions=args.decision,
                                      outcome=args.outcome, constraints=args.constraint, why=args.why or "",
                                      cases=cases, recording=args.recording, exception=args.exception))
     progress(topic, "journey", folder.name)
@@ -113,10 +114,13 @@ def selection(folder, plan):
 
 def product(topic):
     path = local(topic / "product.json")
+    _, registrations = read_map(Path.cwd().resolve() / "lens-repositories.json")
     if not path.exists():
+        require(not registrations["products"], f"Bind the topic first with flow status {topic.name} --product <id>.")
         return None
     data = json.loads(path.read_bytes())
     require(data["home"] == str(Path.cwd().resolve()) and data["topic"] == topic.name, "Foreign product binding.")
+    require(data["product"] in registrations["products"], "The bound product is missing from this Home Repo.")
     return data["product"]
 
 
@@ -203,9 +207,12 @@ def ready(folder, plan, args, validate):
     revision, approvals = chain(folder, plan, validate, create=args.action == "review")
     check = review_key(folder, plan, revision)
     if args.action != "review":
-        revision, approvals = chain(folder, plan, validate, "all")
+        # Tracker review can happen before implementation is authorized.
+        if args.action != "tracker" and not (args.action == "link-ticket" and not (folder / "brief.md").exists()):
+            revision, approvals = chain(folder, plan, validate, "all")
         plan["delivery"]["references"] = tickets.links(folder, plan["delivery"])
     plan["journey"].update(revision=revision, approvals=approvals, product=product(folder.parent.parent),
+                           tracker_namespace=read_scope(folder).get("tracker_namespace"),
                            snapshot=snapshot(folder), approach=content(folder, "approach.md"),
                            architecture=content(folder, "architecture.md"))
     return check

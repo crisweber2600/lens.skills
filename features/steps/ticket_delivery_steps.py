@@ -107,6 +107,7 @@ def approve_workflow(ctx):
 def prepare_journey(ctx):
     flow(ctx, "start", "--product", "Orchard", "--topic", "Orchard bulletin",
          "--goal", "Publish the approved bulletin")
+    assert json.loads(flow(ctx, "workflow")) == ctx.delivery_settings
     flow(ctx, "note", "user", "idea", "Publish a reviewed draft and preserve the previous bulletin on rejection")
     flow(ctx, "plan", "--guided", "--outcome", "Publish the current reviewed draft",
          "--question", "Can an older revision be published?")
@@ -237,3 +238,6 @@ def inspect_reference(ctx, tracker):
     packet = yaml.safe_load(brief(ctx).split("```yaml\n", 1)[1].split("```", 1)[0])["delivery"]
     assert packet["settings"]["tracker"]["kind"] == tracker, packet
     assert packet["references"].get("publish") == ctx.delivery_ref, packet
+    (ctx.setup_scope[0] / ".lens" / TOPIC / "product.json").unlink()
+    scoped(ctx, "tracker", rejection="bind the topic first")
+    scoped(ctx, "dispatch", rejection="bind the topic first")

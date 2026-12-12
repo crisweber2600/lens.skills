@@ -210,7 +210,8 @@ def tracker_preview(folder, plan):
     """Prepare provider-neutral fields. Tracker writes belong to an authorized harness."""
     packet = plan["delivery"]
     settings = packet["settings"]
-    scope = [plan["journey"]["product"], folder.parent.parent.name, folder.name]
+    # Use the same private scope as approvals. Only the digest goes to the tracker.
+    scope = [plan["journey"].get("tracker_namespace") or identity(folder), plan["journey"]["product"]]
     parent = "lens-" + key(scope)[:24]
     items = []
     for name, task in packet["tickets"].items():
