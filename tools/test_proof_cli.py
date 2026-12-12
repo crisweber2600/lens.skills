@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import time
 
 import yaml
 
@@ -99,6 +100,31 @@ class ProofCLITest(unittest.TestCase):
 
     def scoped(self, action, *args, status=0):
         return self.flow(action, "delivery", "--journey", "register", *args, status=status)
+
+    def test_overlapping_check_cannot_replace_newer_failure(self):
+        self.prepare_journey()
+        script = ("import pathlib,time\n"
+                  "pathlib.Path('running').touch()\n"
+                  "for _ in range(300):\n"
+                  " if pathlib.Path('release').exists(): break\n"
+                  " time.sleep(.05)\n")
+        with subprocess.Popen([sys.executable, "-B", SCRIPTS / "flow.py", "check", "delivery",
+                               "--journey", "register", "success", "--", sys.executable, "-c", script],
+                              cwd=self.home, env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
+            try:
+                for _ in range(100):
+                    if (self.home / "running").exists():
+                        break
+                    time.sleep(.05)
+                self.assertTrue((self.home / "running").exists())
+                first = json.loads((self.journey / "success.json").read_bytes())["run"]
+                self.scoped("check", "success", "--", sys.executable, "-c", "exit(7)", status=7)
+            finally:
+                (self.home / "release").touch()
+                streams = proc.communicate(timeout=25)
+        self.assertEqual(proc.returncode, 0, streams)
+        self.assertEqual(json.loads((self.journey / "success.json").read_bytes())["exit"], 7)
+        self.assertEqual(json.loads((self.journey / f"attempts/success/{first}.json").read_bytes())["exit"], 0)
 
     def prepare_journey(self):
         self.flow("start", "delivery", "--topic", "Setup", "--goal", "Register an empty Home Repo")

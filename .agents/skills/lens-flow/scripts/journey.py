@@ -80,7 +80,7 @@ def create(topic, plan, args):
     private_dir(topic, "journeys")
     folder.mkdir(mode=0o700)
     store(folder / "scope.json", dict(scope=identity(folder), id=folder.name, decisions=args.decision,
-                                     outcome=args.outcome, constraints=args.constraint, why=args.why,
+                                     outcome=args.outcome, constraints=args.constraint, why=args.why or "",
                                      cases=cases, recording=args.recording, exception=args.exception))
     progress(topic, "journey", folder.name)
     print(folder)
@@ -214,7 +214,7 @@ def register(actions, text):
         if name == "journey":
             action.add_argument("--decision", type=text, action="append", required=True)
             action.add_argument("--outcome", type=text, required=True)
-            action.add_argument("--why", type=text, default="")
+            action.add_argument("--why", type=text)
             action.add_argument("--constraint", type=text, action="append", default=[])
             action.add_argument("--case", type=text, action="append", default=[])
             action.add_argument("--recording", choices=("video", "transcript"), default="video")

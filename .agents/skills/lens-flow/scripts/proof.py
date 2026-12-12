@@ -154,7 +154,9 @@ def artifact(folder, descriptor, started):
     path = file_at(folder, name, "evidence")
     with path.open("rb") as stream:
         info = os.fstat(stream.fileno())
-        require(info.st_size > 0 and info.st_mtime >= started,
+        # Windows filesystem timestamps can lag the process wall clock by one timer tick.
+        tolerance = 0.020 if os.name == "nt" else 0.001
+        require(info.st_size > 0 and info.st_mtime + tolerance >= started,
                 f"Evidence is empty or predates its run: {name}")
         actual = hashlib.file_digest(stream, "sha256").hexdigest()
     require(actual == descriptor.get("sha256"), f"Evidence bytes changed or could not be verified: {name}")

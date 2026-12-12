@@ -215,18 +215,23 @@ def check(folder, case, command, fingerprint, watched):
     record = dict(brief=fingerprint, case=case, command=command, cwd=str(Path.cwd()), run=run_id,
                   started=datetime.now(timezone.utc).isoformat(), exit=None)
     path = local(folder / f"{case}.json")
-    if path.exists():
-        old = json.loads(path.read_bytes())
-        archive = private_dir(private_dir(folder, "attempts"), case)
-        key = uuid.UUID(old["run"]).hex if "run" in old else uuid.uuid4().hex
-        store(archive / f"{key}.json", old)
-    store(path, record)
+    archive = private_dir(private_dir(folder, "attempts"), case)
+    with refresh.exclusive(archive, "receipt.lock", wait=True):
+        if path.exists():
+            old = json.loads(path.read_bytes())
+            key = uuid.UUID(old["run"]).hex if "run" in old else uuid.uuid4().hex
+            store(archive / f"{key}.json", old)
+        store(path, record)
     record["sources"] = sources(folder, watched)
     result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                             env=dict(os.environ, LENS_PROOF_RUN=run_id))
     record.update(exit=result.returncode, output=result.stdout.decode("utf-8", "replace"),
                   finished=datetime.now(timezone.utc).isoformat())
-    store(path, record)
+    with refresh.exclusive(archive, "receipt.lock", wait=True):
+        if json.loads(local(path).read_bytes())["run"] != run_id:
+            path = archive / f"{run_id}.json"
+            print("Another check started later. Retaining this earlier result in history.")
+        store(path, record)
     print(record["output"])
     print(f"LENS_PROOF_RUN={run_id}")
     print(f"{case} exit {result.returncode} | {path}")

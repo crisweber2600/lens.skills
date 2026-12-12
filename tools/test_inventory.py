@@ -14,7 +14,8 @@ from inventory import discover, inspect_checkout
 
 
 def git(path, *args):
-    subprocess.run(["git", "-C", str(path), *args], check=True, capture_output=True)
+    subprocess.run(["git", "-c", "core.hideDotFiles=false", "-C", str(path), *args],
+                   check=True, capture_output=True)
 
 
 class InventoryTests(unittest.TestCase):
