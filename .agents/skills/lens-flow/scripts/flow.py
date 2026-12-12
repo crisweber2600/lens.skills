@@ -23,6 +23,7 @@ from bundle import PSTACK, SKILL, check_install
 import proof
 import refresh
 import journey
+import tickets
 import continuity
 from registration import local, private_dir, protect, read_map, store
 
@@ -147,13 +148,14 @@ def brief_for(folder, plan_text, args, reviewed=None):
         print(message)
         return
     base = "snapshots/" + yaml.safe_load(plan_text)["journey"]["snapshot"] if reviewed else ""
+    work = tickets.instructions(yaml.safe_load(plan_text)["delivery"]) if reviewed else ""
     scope = (f"# {header['topic']}\n\n{header['goal']}\n\n[Brainstorm](ideas.md)" if not reviewed else
              f"# {folder.name}\n\nUse the approved [prototype]({base}/prototype.md), [logic]({base}/logic.mmd) "
              f"and [scenarios]({base}/scenarios.feature) in this folder. Match the approved steps, controls and "
              "displayed information. Stop for approval before changing the journey.")
     return (f"{scope} · Reviewed inputs `{fingerprint}`\n\n"
             f"Reviewed by {nonempty(review['reviewer'])} — {nonempty(review['result'])}\n\n"
-            "## PStack development brief\n\n"
+            f"## PStack development brief\n\n{work}"
             f"Use the bundled PStack playbook at `{PSTACK}` relative to the Lens skill folder. "
             "Use only this reviewed scope and relevant project evidence. "
             "Implement the outcome within the constraints. "
@@ -208,11 +210,13 @@ def sources(folder, paths):
     return result
 
 
-def check(folder, case, command, fingerprint, watched):
+def check(folder, case, command, fingerprint, watched, prerequisites=None):
     require(command, "Supply a check command after --")
     run_id = uuid.uuid4().hex
     record = dict(brief=fingerprint, case=case, command=command, cwd=str(Path.cwd()), run=run_id,
                   started=datetime.now(timezone.utc).isoformat(), exit=None)
+    if prerequisites:
+        record["prerequisites"] = prerequisites
     path = local(folder / f"{case}.json")
     archive = private_dir(private_dir(folder, "attempts"), case)
     with refresh.exclusive(archive, "receipt.lock", wait=True):
@@ -299,6 +303,12 @@ def run(args):
         raw = yaml.safe_dump(plan, sort_keys=False, allow_unicode=True)
         if args.action in ("present", "approve"):
             return journey.decide(folder, plan, args, next_step)
+        if args.action == "tickets":
+            journey.chain(folder, plan, next_step, create=True)
+            packet = plan["delivery"]
+            print(json.dumps(dict(spec=str(tickets.folder_for(folder, packet) / "spec.md"), **packet),
+                             ensure_ascii=False))
+            return
     elif plan.get("guided") or local(folder / "journeys").exists():
         message = "Select one journey with --journey before review or delivery."
         require(args.action == "status", message)
@@ -339,6 +349,36 @@ def run(args):
         return
     require(current, "Missing or stale brief. Review the plan and run handoff.")
     fingerprint = digest(brief)
+    prerequisites = None
+    if scoped and args.action == "link-ticket":
+        packet = plan["delivery"]
+        tickets.link(folder, packet, args.ticket, args.ref)
+        packet["references"] = tickets.links(folder, packet)
+        raw = yaml.safe_dump(plan, sort_keys=False, allow_unicode=True)
+        continuity.write_text(path, brief_for(folder, raw, args, reviewed))
+        print(f"Recorded {args.ref} against {args.ticket}. Revalidate the revised brief.")
+        return
+    if scoped and args.action not in ("status", "review"):
+        rows = tickets.board(folder, plan, fingerprint, sources, args if args.action == "accept-ticket" else None)
+        cleared = len(rows) == 1 or all(row["state"] == "accepted" for row in rows)
+        if args.action in ("finish", "report"):
+            require(cleared, "Obtain independent acceptance of every ticket before integrated verification.")
+        if args.action in ("check", "attest"):
+            prerequisites = tickets.dependencies(rows, args.case)
+        if args.action in ("board", "accept-ticket"):
+            verified = False
+            if cleared:
+                try:
+                    proof.run(argparse.Namespace(action="report"), folder, plan, fingerprint, sources, quiet=True)
+                    verified = True
+                except (OSError, ValueError, KeyError, TypeError):
+                    pass
+            if verified:
+                for row in rows:
+                    row["state"] = "verified"
+            print(json.dumps(dict(revision=plan["delivery"]["revision"], verified=verified, tickets=rows),
+                             ensure_ascii=False))
+            return
     if getattr(args, "proof_action", False):
         if proof.run(args, folder, plan, fingerprint, sources):
             refresh.session_refresh(Path.cwd().resolve(), session(args.name))
@@ -346,7 +386,7 @@ def run(args):
         return
     if args.action == "check":
         require(args.case in plan["examples"], "Unknown example.")
-        return check(folder, args.case, args.command, fingerprint, args.source)
+        return check(folder, args.case, args.command, fingerprint, args.source, prerequisites)
     print(f"PStack | {path} | saved checks for this brief")
     for case in plan["examples"]:
         receipt = local(folder / f"{case}.json")
@@ -369,6 +409,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     actions = parser.add_subparsers(dest="action", required=True)
     proof.add_commands(actions)
+    tickets.register(actions, nonempty)
     journey.register(actions, nonempty)
     continuity.register(actions, nonempty)
     refresh.options(actions.add_parser("refresh", help="Refresh local Home Repo evidence once."))

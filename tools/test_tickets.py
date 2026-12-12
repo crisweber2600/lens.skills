@@ -1,0 +1,229 @@
+"""Exercise approved delivery tickets through Lens CLI commands."""
+
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+import yaml
+
+from test_proof_cli import CASES, SCRIPTS, STALE, TRIAL
+
+
+class TicketDeliveryTest(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory(prefix="lens tickets ")
+        self.addCleanup(temporary.cleanup)
+        self.home = Path(temporary.name).resolve()
+        self.topic = self.home / ".lens/delivery"
+        self.journey = self.topic / "journeys/register"
+        self.work = self.journey / "work.yaml"
+        self.env = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+        subprocess.run(["git", "init", "-q"], cwd=self.home, env=self.env, check=True)
+
+    def cli(self, script, *args, fails=False, stdin=None):
+        result = subprocess.run([sys.executable, "-B", SCRIPTS / script, *args], cwd=self.home,
+                                env=self.env, capture_output=True, encoding="utf-8", input=stdin,
+                                timeout=30)
+        self.assertEqual(result.returncode != 0, fails, result)
+        self.assertNotIn("Traceback", result.stderr)
+        return result.stderr.strip() if fails else result.stdout.strip()
+
+    def flow(self, action, *args, fails=False):
+        return self.cli("flow.py", action, "delivery", *args, fails=fails)
+
+    def scoped(self, action, *args, fails=False):
+        return self.flow(action, "--journey", "register", *args, fails=fails)
+
+    def approve(self, stage):
+        revision = self.flow("present", "register", stage)
+        self.flow("approve", "register", stage, revision, "--by", "Trial user",
+                  "--reason", "Matches the agreed approval and readback.")
+
+    def prepare(self):
+        self.flow("start", "--topic", "Setup", "--goal", "Register an empty Home Repo")
+        self.flow("note", "user", "idea", "unshared-brainstorm-marker")
+        self.flow("plan", "wayfinder", "--guided", "--outcome", "Save the approved draft",
+                  "--question", "Can the draft be empty?", "--question", "Add an unrelated feature?")
+        plan_path = self.topic / "plan.yaml"
+        plan = yaml.safe_load(plan_path.read_bytes())
+        plan["decisions"]["d1"].update(answer="Yes", reason="The Home Repo can start empty.")
+        plan["decisions"]["d2"].update(answer="unrelated-decision-marker", reason="Separate work.")
+        plan["examples"] = CASES
+        plan_path.write_text(yaml.safe_dump(plan), encoding="utf-8")
+        self.flow("journey", "register", "--decision", "d1", "--outcome", "Register the approved draft",
+                  "--recording", "transcript", "--exception", "The CLI has no visual controls.")
+        scenarios = ["Feature: Approving an empty Home Repo"]
+        for case, example in CASES.items():
+            scenarios.append(f"  Scenario: {case}")
+            scenarios.extend(f"    {key.title()} {example[key]}" for key in ("given", "when", "then"))
+        for name, content in {
+            "approach.md": "Try the CLI in a disposable directory.",
+            "prototype.md": "Draft an empty selection. Approve the displayed revision.",
+            "logic.mmd": "flowchart TD\nDraft --> Approval\nApproval --> Registry\n",
+            "scenarios.feature": "\n".join(scenarios),
+            "architecture.md": "Persist and reopen the local registry.",
+        }.items():
+            (self.journey / name).write_text(content, encoding="utf-8")
+        self.approve("approach")
+        self.approve("journey")
+        self.scoped("tickets", fails=True)
+        self.approve("architecture")
+
+    def review(self):
+        self.scoped("review", "--by", "Design reviewer", "--result", "The work follows the scenarios.")
+
+    def handoff(self):
+        self.review()
+        self.approve("development")
+        self.scoped("handoff")
+        return (self.journey / "brief.md").read_text(encoding="utf-8")
+
+    def definitions(self):
+        return {
+            "stories": {"operator": {"actor": "Home Repo operator", "need": "Start with no products",
+                                     "benefit": "Register the Home Repo before selecting products"}},
+            "tickets": {
+                "save": {"title": "Save the approved draft", "outcome": CASES["success"]["then"],
+                         "stories": ["operator"], "needs": [], "cases": ["success"]},
+                "reject": {"title": "Reject a stale approval", "outcome": CASES["boundary"]["then"],
+                           "stories": ["operator"], "needs": ["save"], "cases": ["boundary"]},
+            },
+        }
+
+    def write_work(self, definitions):
+        self.work.write_text(yaml.safe_dump(definitions, sort_keys=False), encoding="utf-8")
+
+    def states(self):
+        return {ticket["id"]: ticket["state"] for ticket in json.loads(self.scoped("board"))["tickets"]}
+
+    def check(self, case, fails=False):
+        capture = self.journey / f"evidence/{case}.txt"
+        output = self.scoped("check", "--source", "trial.py", case, "--", sys.executable,
+                             "-B", "trial.py", str(SCRIPTS / "setup_lens.py"), case, str(capture),
+                             STALE, fails=fails)
+        if fails:
+            self.assertFalse(capture.exists(), output)
+            return
+        receipt = json.loads((self.journey / f"{case}.json").read_bytes())
+        self.assertEqual(receipt["exit"], 0)
+        return capture, receipt["run"]
+
+    def accept_save(self, reviewer, fails=False):
+        return self.scoped("accept-ticket", "save", "--by", reviewer, "--result",
+                           "Reopened the saved registry with zero products and repositories.", fails=fails)
+
+    def test_local_tickets_use_current_observed_proof_to_unlock_dependencies(self):
+        self.prepare()
+        definitions = self.definitions()
+        del definitions["tickets"]["reject"]
+        self.write_work(definitions)
+        self.scoped("tickets", fails=True)
+
+        definitions = self.definitions()
+        definitions["tickets"]["reject"]["cases"].append("outside-journey")
+        self.write_work(definitions)
+        self.scoped("tickets", fails=True)
+
+        definitions = self.definitions()
+        definitions["tickets"]["save"]["needs"] = ["reject"]
+        self.write_work(definitions)
+        self.scoped("tickets", fails=True)
+
+        definitions = self.definitions()
+        self.write_work(definitions)
+        self.scoped("tickets")
+        delivery, = (self.journey / "delivery").glob("*/spec.md")
+        self.assertRegex(delivery.parent.name, r"^[a-f0-9]{64}$")
+        ticket = delivery.parent / "tickets/save.md"
+        reject = delivery.parent / "tickets/reject.md"
+        self.assertIn(CASES["success"]["then"], ticket.read_text(encoding="utf-8"))
+        self.assertIn(CASES["boundary"]["then"], reject.read_text(encoding="utf-8"))
+        self.assertIn("Home Repo operator", delivery.read_text(encoding="utf-8"))
+
+        self.review()
+        definitions["tickets"]["reject"]["title"] = "Reject an outdated approval"
+        self.write_work(definitions)
+        self.flow("present", "register", "development", fails=True)
+        self.scoped("tickets")
+        updated, = (document for document in (self.journey / "delivery").glob("*/tickets/reject.md")
+                    if document != reject)
+        self.flow("present", "register", "development", fails=True)
+        brief = self.handoff()
+        self.assertIn("tickets/save.md", brief)
+        self.assertIn("tickets/reject.md", brief)
+        for private in ("unshared-brainstorm-marker", "unrelated-decision-marker"):
+            self.assertNotIn(private, brief)
+
+        self.assertEqual(self.states(), {"save": "ready", "reject": "blocked"})
+        self.scoped("link-ticket", "save", "--ref", "example/lens#123", fails=True)
+        evidence = self.journey / "evidence"
+        evidence.mkdir()
+        (self.home / "trial.py").write_text(TRIAL, encoding="utf-8")
+        self.check("boundary", fails=True)
+        capture, run = self.check("success")
+        self.accept_save("Ticket reviewer", fails=True)
+        observed = "Reopened registry: zero repositories and products."
+        self.assertIn(observed, capture.read_text(encoding="utf-8"))
+        manifest = evidence / "success.json"
+        manifest.write_text(json.dumps({
+            "run": run, "observer": "Trial observer", "entry": "Setup Lens approve",
+            "outcome": CASES["success"]["then"], "downstream": observed,
+            "capture": {"path": "evidence/success.txt", "sha256": hashlib.sha256(capture.read_bytes()).hexdigest()},
+        }), encoding="utf-8")
+        self.scoped("attest", "success", "evidence/success.json")
+        self.accept_save("Trial observer", fails=True)
+        self.accept_save("Ticket reviewer")
+        self.assertEqual(self.states()["reject"], "ready")
+        self.check("boundary")
+
+        original = capture.read_bytes()
+        capture.write_bytes(original + b"Changed after ticket review.\n")
+        self.assertEqual(self.states()["reject"], "blocked")
+        capture.write_bytes(original)
+        self.assertEqual(self.states()["reject"], "ready")
+        _, new_run = self.check("success")
+        self.assertNotEqual(new_run, run)
+        self.assertEqual(self.states()["reject"], "blocked")
+
+        original_ticket = updated.read_bytes()
+        updated.write_bytes(original_ticket + b"Changed after approval.\n")
+        self.scoped("handoff", fails=True)
+        updated.write_bytes(original_ticket)
+        self.scoped("handoff")
+
+    def test_configured_tracker_link_is_read_back_by_handoff(self):
+        settings = {"version": 1, "defaults": {
+            "tracker": {"kind": "github", "destination": "example/lens"},
+            "pstack": {"models": {"feature": "gpt-6.2-sol"}, "effort": "session"},
+        }}
+        proposal = json.loads(self.cli("setup_lens.py", "workflow-propose", "-", stdin=json.dumps(settings)))
+        self.cli("setup_lens.py", "workflow-approve", proposal["revision"])
+        saved = json.loads(self.cli("setup_lens.py", "workflow-verify"))
+        self.assertEqual(saved["settings"]["defaults"], settings["defaults"])
+
+        self.prepare()
+        self.scoped("tickets")
+        spec, = (self.journey / "delivery").glob("*/spec.md")
+        ticket, = spec.parent.glob("tickets/*.md")
+        content = ticket.read_text(encoding="utf-8")
+        for case in CASES.values():
+            self.assertIn(case["then"], content)
+        original_brief = self.handoff()
+        self.assertIn("example/lens", original_brief)
+        self.assertIn("gpt-6.2-sol", original_brief)
+        self.assertIn(f"tickets/{ticket.name}", original_brief)
+        reference = "https://github.com/example/lens/issues/123"
+        self.scoped("link-ticket", ticket.stem, "--ref", reference)
+        row, = json.loads(self.scoped("board"))["tickets"]
+        self.assertEqual(row["ref"], reference)
+        self.scoped("handoff")
+        self.assertIn(reference, (self.journey / "brief.md").read_text(encoding="utf-8"))
+
+
+if __name__ == "__main__":
+    unittest.main()

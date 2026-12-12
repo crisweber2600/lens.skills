@@ -368,7 +368,21 @@ def add_commands(actions):
             action.add_argument("manifest")
 
 
-def run(args, folder, plan, fingerprint, source_hashes):
+def observed_case(folder, plan, case, fingerprint, source_hashes, dependencies=None):
+    receipt, digest = current_receipt(folder, case, fingerprint, source_hashes)
+    if dependencies is not None:
+        require(receipt.get("prerequisites", {}) == dependencies, "Ticket prerequisites changed. Repeat the check.")
+    name = observation_name(case, receipt)
+    record, sha256 = read_json(file_at(folder, f"verification/{name}"))
+    require(record.get("scope") == scope(folder, plan, fingerprint) and record.get("receipt") == digest
+            and record.get("check") == receipt and record.get("case") == case,
+            f"{case} observation belongs to a different scope or receipt.")
+    data = mapping(record.get("data"), f"{case} observation")
+    validate_observation(folder, data, receipt)
+    return receipt, data, sha256
+
+
+def run(args, folder, plan, fingerprint, source_hashes, *, quiet=False):
     folder = folder.absolute()
     identity = scope(folder, plan, fingerprint)
     checked_path(Path.cwd().resolve(), folder)
@@ -388,16 +402,9 @@ def run(args, folder, plan, fingerprint, source_hashes):
     receipts, observed = {}, {}
     require(examples, "No reviewed cases in this scope.")
     for case in examples:
-        receipt, digest = current_receipt(folder, case, fingerprint, source_hashes)
-        name = observation_name(case, receipt)
-        record, sha256 = read_json(file_at(folder, f"verification/{name}"))
-        require(record.get("scope") == identity and record.get("receipt") == digest
-                and record.get("check") == receipt and record.get("case") == case,
-                f"{case} observation belongs to a different scope or receipt.")
-        data = mapping(record.get("data"), f"{case} observation")
-        validate_observation(folder, data, receipt)
+        receipt, data, sha256 = observed_case(folder, plan, case, fingerprint, source_hashes)
         receipts[case] = receipt
-        observed[case] = dict(data=data, sha256=sha256, file=name)
+        observed[case] = dict(data=data, sha256=sha256, file=observation_name(case, receipt))
 
     bindings = {case: row["sha256"] for case, row in observed.items()}
     key = checksum(encoded(dict(scope=identity, observations=bindings)))
@@ -424,11 +431,13 @@ def run(args, folder, plan, fingerprint, source_hashes):
             report = file_at(folder, f"verification/{report_name}")
         require(report.read_bytes() == markdown,
                 "The saved Markdown report differs from the verified result.")
-        print(markdown.decode("utf-8"))
+        if not quiet:
+            print(markdown.decode("utf-8"))
     else:
         # Publish the authority last. An interrupted draft's name includes the
         # exact review, so a corrected review can retry the same observations.
         write(folder, report_name, markdown)
         write(folder, f"{basename}.json", final_bytes)
-    print(f"Verified {identity['journey']} revision {identity['revision']} | {folder / 'verification' / report_name}")
+    if not quiet:
+        print(f"Verified {identity['journey']} revision {identity['revision']} | {folder / 'verification' / report_name}")
     return args.action == "finish"

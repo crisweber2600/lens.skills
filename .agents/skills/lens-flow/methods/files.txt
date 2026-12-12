@@ -62,6 +62,7 @@ scripts/refresh.py
 scripts/registration.py
 scripts/remotes.py
 scripts/setup_lens.py
+scripts/tickets.py
 scripts/wiki.py
 scripts/wiki_evidence.py
 scripts/wiki_git.py

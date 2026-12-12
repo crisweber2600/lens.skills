@@ -9,6 +9,7 @@ import uuid
 from continuity import ancestors, identity, key, progress, stamp
 from proof import file_at, relative_components
 from registration import local, private_dir, require, store
+import tickets
 
 
 STAGES = ("approach", "journey", "architecture", "development")
@@ -155,10 +156,13 @@ def review_key(folder, plan, previous):
     return key(dict(folder=identity(folder), plan=plan, through_architecture=previous))
 
 
-def chain(folder, plan, validate, target=None):
+def chain(folder, plan, validate, target=None, *, create=False):
+    plan.pop("delivery", None)
     previous = ""
     approvals = {}
     for stage in STAGES:
+        if stage == "development":
+            plan["delivery"] = tickets.prepare(folder, plan, product(folder.parent.parent), previous, create=create)
         if stage == "development" and not target:
             break
         current = stage_inputs(folder, plan, stage, previous, validate)
@@ -196,10 +200,11 @@ def decide(folder, plan, args, validate):
 
 
 def ready(folder, plan, args, validate):
-    revision, approvals = chain(folder, plan, validate)
+    revision, approvals = chain(folder, plan, validate, create=args.action == "review")
     check = review_key(folder, plan, revision)
     if args.action != "review":
         revision, approvals = chain(folder, plan, validate, "all")
+        plan["delivery"]["references"] = tickets.links(folder, plan["delivery"])
     plan["journey"].update(revision=revision, approvals=approvals, product=product(folder.parent.parent),
                            snapshot=snapshot(folder), approach=content(folder, "approach.md"),
                            architecture=content(folder, "architecture.md"))
