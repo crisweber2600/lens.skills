@@ -304,6 +304,11 @@ class WikiTest(unittest.TestCase):
         self.assertIn("Refunds are approved", page.read_text(encoding="utf-8"))
         self.assertTrue(any("Reconcile" in row["message"] for row in result["findings"]))
 
+        self.evidence(verification=verified, rules=[original], deployments=[None])
+        result = self.refresh("--product", "Alpha", status=2)
+        self.assertIn("Production status unknown", page.read_text(encoding="utf-8"))
+        self.assertTrue(any("Reconcile" in row["message"] for row in result["findings"]))
+
         approved = self.scoped(intent="Refunds require review", approved=True)
         self.evidence(verification=verified, rules=[approved])
         self.refresh("--product", "Alpha")

@@ -375,7 +375,11 @@ def refresh(home: Path, *, product: str | None = None) -> dict:
             if p == key and repo in members:
                 features.setdefault((repo, feature), {})
         _retain_intent(input_data, key, members, features, intent)
-        if not isinstance(input_data.get("deployments", []), list):
+        deployments = input_data.get("deployments", [])
+        if not isinstance(deployments, list) or any(
+                not isinstance(row, dict) or not isinstance(row.get("product"), str) or not row["product"]
+                for row in deployments):
+            warn("Invalid deployments evidence.")
             for rows in features.values():
                 rows["invalid_deployment"] = True
 
