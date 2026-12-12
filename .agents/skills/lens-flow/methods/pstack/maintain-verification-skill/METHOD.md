@@ -1,0 +1,11 @@
+# Maintain a verification guide
+
+Use the [local development rules](../poteto-mode/METHOD.md). Locate the verification guide, feature map and owned helpers for the affected package. If none exist, use [Create a verification guide](../create-verification-skill/METHOD.md). Limit maintenance edits to those assets. Report product defects separately and keep the intended behavior visible.
+
+1. **Check the index.** Compare the feature list with the files and public entry points. Find missing, duplicate, stale or unreachable entries. Tie each proposed addition to a concrete source location.
+2. **Read the source.** For each in-scope feature, trace the user action to the result. Collect source references, suspected drift and one live recipe per route. Independent readers can do this in parallel without editing or driving the target.
+3. **Exercise the map.** The coordinator runs each recipe on the documented build. For a full audit cover every mapped feature. For a scoped correction name the remaining coverage. Use one operator per instance, isolating state between cases. Check instance health initially, on every fresh session and after surprises. Reset or relaunch an unusable instance before continuing.
+4. **Triage differences.** Compare the approved behavior, source and actual result. Correct proven guide errors and gaps in helpers. Rerun corrected steps on the real target, including any readiness check that failed. Preserve the exact route attempted and unmet prerequisite for blocked paths. Keep product regressions open for Lens to address separately.
+5. **Close the run.** Release the run's resources after the last retry, cleaning failed attempts too. Confirm every retained artifact still exists. Inspect the final changes. Record the scope, source and live coverage, unresolved paths and proof in the Lens notes.
+
+Report **clean** when the declared scope was fully exercised and needed no correction, **changed** when corrections were proven and coverage is complete, or **blocked** when proof is incomplete. Identify any partial fixes or product failures independently of the guide's status. Return changes to Lens for [independent review](../poteto-mode/METHOD.md#challenge-the-implementation).

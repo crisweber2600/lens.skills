@@ -1,0 +1,4 @@
+interface:
+  display_name: "Lens Flow"
+  short_description: "Brainstorm, settle decisions, and prove a feature"
+  default_prompt: "Use $lens-flow to explore my idea and carry it through to verified development."

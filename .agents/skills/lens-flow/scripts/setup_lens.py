@@ -1,0 +1,149 @@
+"""Drive the Setup Lens skill from the selected Home Repo."""
+
+import argparse
+import json
+import os
+import sys
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+from bundle import check_setup_install
+from inventory import discover
+from registration import Registration, locked, require, unique_fields
+
+
+def validate_selection(selection, candidates):
+    require(isinstance(selection, dict), "Expected a selection object.")
+    repositories = set()
+    for relative, labels in selection.items():
+        require(relative in candidates, "Unknown repository. Keep the current selection.")
+        repository = candidates[relative]["repository"]
+        require(repository not in repositories, "Choose a single checkout per repository.")
+        repositories.add(repository)
+        require(isinstance(labels, list) and labels, "Each repository needs a product.")
+        for label in labels:
+            require(isinstance(label, str) and label.strip() == label and label and label.isprintable()
+                    and not any(c in label for c in "/\\:"),
+                    "Use product names without paths or control characters.")
+        require(len({label.casefold() for label in labels}) == len(labels), "Repeated product link.")
+
+
+def alternatives(candidates):
+    paths = {}
+    for relative, candidate in candidates.items():
+        paths.setdefault(candidate["repository"], []).append(relative)
+    return [options for options in paths.values() if len(options) > 1]
+
+
+def response(draft):
+    selection = draft["selection"]
+    excluded = sorted(draft["candidates"].keys() - selection.keys())
+    count = len(selection)
+    noun = "repository" if count == 1 else "repositories"
+    lines = []
+    if draft["status"] == "pending":
+        if draft["folder"]:
+            lines.append(draft["folder"])
+        groups = {}
+        for relative, labels in selection.items():
+            label = " + ".join(labels)
+            shown = relative if relative != "." else draft["candidates"][relative]["name"] + " (.)"
+            if len(labels) > 1:
+                shown += " (registered once)"
+            groups.setdefault(label, []).append(shown)
+        for label, paths in groups.items():
+            lines.append(f"{label}   {', '.join(paths)}")
+        omitted = dict.fromkeys(excluded)
+        for paths in alternatives(draft["candidates"]):
+            if all(path in omitted for path in paths):
+                lines.append("Left out · choose one   " + " or ".join(paths))
+                for path in paths:
+                    omitted.pop(path)
+        if omitted:
+            lines.append(f"Left out   {', '.join(omitted)}")
+        question = f"Add {'this' if count == 1 else 'these'} {count} {noun} to the Home Repo?"
+        lines.append("\n" + (question if count else "Set up the Home Repo without adding repositories?"))
+    elif draft["status"] == "saving":
+        lines.append("An approved save needs verification.")
+    elif draft["status"] == "superseded":
+        lines.append("Previous save set aside. Review a fresh selection.")
+    else:
+        lines.append(f"Verified {count} {noun} in the Home Repo." if count else
+                     "Home Repo verified. No repositories added.")
+        for relative, labels in selection.items():
+            if len(labels) > 1:
+                lines.append(f"{' and '.join(labels)} share one {relative} entry.")
+    return {"message": "\n".join(lines), "revision": draft["revision"], "status": draft["status"],
+            "selection": selection, "excluded": excluded}
+
+
+def run(args):
+    home = Path.cwd().resolve()
+    with locked(home, args.topic):
+        manager = Registration(home, args.topic)
+        if args.action in ("scan", "empty"):
+            if manager.state.exists():
+                require(manager.load()["status"] != "saving", "Resume the interrupted save first.")
+            if args.action == "scan":
+                folder = Path(os.path.abspath(args.folder))
+                candidates, selection = discover(folder, home)
+                require(all(path.isprintable() for path in candidates), "Invalid characters in a checkout name.")
+                for options in alternatives(candidates):
+                    for path in options:
+                        selection.pop(path, None)
+                validate_selection(selection, candidates)
+            else:
+                folder, candidates, selection = "", {}, {}
+            draft = {"folder": str(folder), "candidates": candidates, "selection": selection,
+                     "base": manager.base()[0], "status": "pending", "clarified": False}
+            manager.save(draft)
+        else:
+            draft = manager.load()
+            if args.action == "restart":
+                require(args.revision == draft["revision"], "Stale save. Check the current draft.")
+                manager.restart(draft)
+            elif args.action in ("approve", "select", "clarify"):
+                require(draft["status"] == "pending" and args.revision == draft["revision"],
+                        "Stale approval or edit. Show the current draft.")
+                if args.action == "approve":
+                    manager.approve(draft)
+                else:
+                    if args.action == "select":
+                        raw = sys.stdin.read() if args.selection == "-" else args.selection
+                        selection = json.loads(raw, object_pairs_hook=unique_fields)
+                        validate_selection(selection, draft["candidates"])
+                        draft["selection"] = selection
+                    draft["clarified"] = args.action == "clarify"
+                    manager.save(draft)
+            elif args.action == "resume":
+                manager.resume(draft)
+            elif args.action == "verify" or draft["status"] == "saved":
+                require(draft["status"] == "saved", "No completed approval. Check the current draft.")
+                manager.verify(draft)
+        return response(draft)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--topic", default="setup")
+    actions = parser.add_subparsers(dest="action", required=True)
+    actions.add_parser("scan").add_argument("folder")
+    for command in ("empty", "show", "verify", "resume"):
+        actions.add_parser(command)
+    for command in ("select", "clarify", "approve", "restart"):
+        action = actions.add_parser(command)
+        action.add_argument("revision")
+        if command == "select":
+            action.add_argument("selection", help="JSON object, or - for standard input")
+    args = parser.parse_args()
+    check_setup_install()
+    print(json.dumps(run(args), ensure_ascii=False))
+
+
+if __name__ == "__main__":
+    sys.stdin.reconfigure(encoding="utf-8-sig")
+    sys.stdout.reconfigure(encoding="utf-8")
+    try:
+        main()
+    except (ValueError, OSError, KeyError, TypeError, AttributeError) as exc:
+        sys.exit(f"Setup Lens: {exc}")

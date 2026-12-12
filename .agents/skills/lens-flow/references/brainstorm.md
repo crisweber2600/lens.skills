@@ -1,0 +1,11 @@
+# Draw out the idea
+
+Read the [bundled BMad coaching method](../methods/bmad/brainstorming/METHOD.md). Resolve `<bmad>` to this package's `methods/bmad/brainstorming` directory. Lens supplies the project folder, chat interface and wrap-up destination. Use the log writer only through `flow`.
+
+1. Use the topic and why already supplied. Ask for either if missing. Default to facilitator when they want ideas drawn out, partner when they want to trade ideas, autonomous only on request. Clarify if unclear. Name the stance and let them steer it. Run `flow start <slug> --topic "…" --goal "…" --mode facilitator`, substituting the selected mode. Tell them where the session lives.
+2. From the BMad directory printed by `start`, read `references/mode-<mode>.md`. Use `python <bmad>/scripts/brain.py --file <bmad>/assets/brain-methods.csv categories`, then `list --category deep` or another fitting category and `show "Technique Name"`. Offer an appropriate sequence of three varied techniques or follow their choice. Use the composer if requested.
+3. Give one concrete, open prompt at a time. Build the next prompt around what they just said. In facilitator mode, draw ideas from them. In partner mode, offer an occasional spark and give the floor back. Change techniques as the thread runs dry. Keep going while they have energy, including when a neat solution has already surfaced.
+4. Log each substantive contribution as it happens with `flow note <slug> user idea "…"`. Use `coach` for your contributions and the appropriate kind from `idea`, `insight`, `question`, `decision`, `direction` or `technique`. The helper calls BMad’s `ideas.py`. On resume, reload the full log, stance and last technique.
+5. When they want to narrow, use BMad’s `references/converge.md`. Reflect their range of ideas, including surprises, and give them the first chance to connect them. Log the synthesis and why the chosen direction matters. If they just want to pause, keep the log open. If they request a wrap-up with no selection, preserve the synthesis and wait for a choice before planning.
+
+Once the user picks an outcome, [carry it forward](decide.md). Bring unresolved assumptions along as questions. Distinguish the target project from examples that helped explain it. Keep unchosen ideas in this topic.

@@ -1,0 +1,155 @@
+"""Exercise setup privacy and process death at the publication boundary."""
+
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+
+SCRIPTS = Path(__file__).resolve().parents[1] / ".agents/skills/lens-flow/scripts"
+CLI = SCRIPTS / "setup_lens.py"
+INJECT = """
+import os, runpy, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import registration
+move = registration.move_new
+def intercept(source, destination):
+    if mode == 'conflict':
+        destination.write_bytes(Path('other.json').read_bytes())
+    if mode == 'before':
+        os._exit(81)
+    if mode == 'linked':
+        os.link(source, destination)
+        os._exit(82)
+    move(source, destination)
+    if mode == 'deleted':
+        destination.unlink()
+        os._exit(83)
+mode = sys.argv[2]
+registration.move_new = intercept
+sys.argv = sys.argv[3:]
+runpy.run_path(sys.argv[0], run_name='__main__')
+"""
+
+
+class RegistrationTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve()
+        self.home = self.root / "home"
+        self.environment = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+        self.git(self.root, "init", "-q", "home")
+        self.map = self.home / "lens-repositories.json"
+
+    def git(self, cwd, *args):
+        return subprocess.check_output(["git", *args], cwd=cwd, env=self.environment, text=True)
+
+    def command(self, *args, fault=None, code=0):
+        script = ["-c", INJECT, str(SCRIPTS), fault] if fault else []
+        result = subprocess.run([sys.executable, "-B", *script, CLI, *args], cwd=self.home,
+                                capture_output=True, encoding="utf-8", env=self.environment)
+        self.assertEqual(result.returncode, code, result)
+        if code:
+            self.assertFalse(result.stdout)
+            return result.stderr
+        return json.loads(result.stdout)
+
+    def seed(self):
+        self.command("approve", self.command("empty")["revision"])
+        self.git(self.root, "init", "-q", "source")
+        return self.command("scan", str(self.root / "source"))["revision"]
+
+    def test_private_data_stays_untracked_with_existing_rules(self):
+        rules = self.home / ".lens/.gitignore"
+        rules.parent.mkdir()
+        rules.write_text("*.log\n", encoding="utf8")
+        self.command("approve", self.seed())
+        self.git(self.home, "add", "-A")
+        self.assertCountEqual(self.git(self.home, "ls-files").splitlines(),
+                              [".lens/.gitignore", self.map.name])
+        self.assertEqual(rules.read_text(encoding="utf8"), "*.log\n")
+
+    def test_duplicate_origin_requires_one_path(self):
+        for name in ("first", "second"):
+            self.git(self.root, "init", "-q", name)
+            self.git(self.root / name, "remote", "add", "origin", "https://example.invalid/common.git")
+        draft = self.command("scan", str(self.root))
+        self.assertEqual({}, draft["selection"])
+        self.assertEqual(["first", "second"], draft["excluded"])
+        self.assertIn("choose one", draft["message"])
+        self.command("select", draft["revision"], '{"first":["A"],"second":["B"]}', code=1)
+        edited = self.command("select", draft["revision"], '{"second":["B"]}')
+        self.command("approve", edited["revision"])
+        self.assertEqual({"second": ["B"]}, self.command("verify")["selection"])
+
+    def test_competing_publication_and_explicit_restart(self):
+        revision = self.seed()
+        edit = json.loads(self.map.read_bytes())
+        edit["revision"] = "newer"
+        other = json.dumps(edit).encode()
+        (self.home / "other.json").write_bytes(other)
+        self.command("approve", revision, fault="conflict", code=1)
+        self.assertIn("newer edit", self.command("resume", code=1))
+        self.command("restart", revision)
+        self.assertEqual("pending", self.command("scan", str(self.root / "source"))["status"])
+        self.assertEqual(other, self.map.read_bytes())
+
+    def test_linked_worktrees_share_one_registration_without_a_remote(self):
+        self.git(self.root, "init", "-q", "app")
+        app = self.root / "app"
+        self.git(app, "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                 "commit", "--allow-empty", "-qm", "Initial")
+        self.git(app, "worktree", "add", "-q", "--detach", "../review")
+        for name, product in (("app", "One"), ("review", "Two")):
+            draft = self.command("scan", str(self.root))
+            self.assertEqual(draft["selection"], {})
+            self.assertEqual(draft["excluded"], ["app", "review"])
+            self.command("select", draft["revision"], '{"app":["One"],"review":["Two"]}', code=1)
+            selected = self.command("select", draft["revision"], json.dumps({name: [product]}))
+            self.command("approve", selected["revision"])
+            self.command("verify")
+            data = json.loads(self.map.read_bytes())
+            row, = data["repositories"]
+            if name == "app":
+                original = row["id"]
+            else:
+                self.assertEqual(original, row["id"])
+                self.assertEqual(["One", "Two"], [data["products"][key] for key in row["products"]])
+
+    def test_recover_after_claiming_predecessor(self):
+        self.command("approve", self.seed(), fault="before", code=81)
+        self.assertIn("interrupted", self.command("--topic", "other", "empty", code=1))
+        self.command("resume")
+        self.assertEqual("saved", self.command("verify")["status"])
+        self.assertEqual(1, len(json.loads(self.map.read_bytes())["repositories"]))
+
+    def test_restart_restores_claim_when_source_has_moved(self):
+        revision = self.seed()
+        original = self.map.read_bytes()
+        self.command("approve", revision, fault="before", code=81)
+        (self.root / "source").rename(self.root / "moved")
+        self.assertIn("checkout", self.command("resume", code=1))
+        self.command("restart", revision)
+        self.assertEqual(original, self.map.read_bytes())
+        self.assertEqual("pending", self.command("scan", str(self.root / "moved"))["status"])
+
+    def test_interruption_between_link_and_unlink(self):
+        self.command("approve", self.command("empty")["revision"], fault="linked", code=82)
+        self.assertEqual(2, self.map.stat().st_nlink)
+        self.command("resume")
+        self.assertEqual(1, self.map.stat().st_nlink)
+        self.assertEqual("saved", self.command("verify")["status"])
+
+    def test_removed_publication_is_not_recreated(self):
+        self.command("approve", self.command("empty")["revision"], fault="deleted", code=83)
+        self.assertIn("newer edit", self.command("resume", code=1))
+        self.assertFalse(self.map.exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

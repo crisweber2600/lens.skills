@@ -1,0 +1,37 @@
+Feature: The Lens archive installs independently of the host project
+  Background:
+    Given a copy of the Lens package sources with private notes and an unlisted file
+
+  Scenario: Install the archive in a project that requires an incompatible PyYAML
+    When I build the Lens archive
+    Then the archive contains exactly the Lens Flow inventory and the two Setup Lens files
+    And the extracted setup installation passes its runtime bundle check
+    And the extracted skill lists the local Grill with Docs methods without changing the host environment
+
+  Scenario: A missing inventory entry prevents distribution
+    When I remove only the grilling entry from the bundled file list
+    And I build the Lens archive
+    Then packaging fails and names the omitted file
+
+  Scenario: Inventory entries cannot traverse out of the skill
+    When I append ../setup-lens/SKILL.md to the bundled file list
+    And I build the Lens archive
+    Then packaging fails and names the invalid entry
+
+  Scenario: A missing Setup Lens helper inventory entry prevents distribution
+    When I omit the setup helper from the bundled file list
+    And I build the Lens archive
+    Then packaging fails and names the omitted file
+
+  Scenario Outline: Setup Lens requires a complete installation
+    Given I build and extract the Lens archive
+    When I remove <file> from the extracted skills
+    Then the extracted setup installation fails its runtime bundle check and names the missing file
+
+    Examples:
+      | file                                   |
+      | setup-lens/SKILL.md                    |
+      | setup-lens/agents/openai.yaml          |
+      | lens-flow/scripts/setup_lens.py        |
+      | lens-flow/scripts/inventory.py         |
+      | lens-flow/scripts/registration.py      |

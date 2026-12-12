@@ -1,0 +1,307 @@
+"""Read-only discovery of local Git checkouts within a selected folder."""
+
+import hashlib
+import json
+import os
+import re
+import stat
+from collections import Counter
+from pathlib import Path, PurePosixPath, PureWindowsPath
+from urllib.parse import urlsplit
+
+
+BUILD_DIRECTORIES = {"bin", "build", "dist", "obj", "out", "target"}
+SKIP_DIRECTORIES = {"__pycache__", "node_modules", "vendor", "venv"}
+WORKSPACE_DIRECTORIES = {
+    "archive", "archives", "experiment", "experiments", "sandbox", "sandboxes",
+    "scratch", "temp", "tmp",
+}
+COMPONENT_DIRECTORIES = {
+    "api", "app", "backend", "client", "frontend", "mobile", "server", "web",
+}
+COLLECTION_DIRECTORIES = {"projects", "repositories", "repos", "src", "workspace", "workspaces"}
+DEPENDENCY_FIELDS = ("dependencies", "devDependencies", "optionalDependencies", "peerDependencies")
+
+
+def _entry(path: Path, kind: int) -> os.stat_result:
+    info = path.lstat()
+    if getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+        raise ValueError("Linked entries are outside the supported checkout layout.")
+    if stat.S_IFMT(info.st_mode) != kind:
+        raise ValueError("The checkout path has an unexpected entry type.")
+    return info
+
+
+def _folder(path: Path) -> Path:
+    absolute = Path(os.path.abspath(path))
+    for directory in (*reversed(absolute.parents), absolute):
+        _entry(directory, stat.S_IFDIR)
+    # Normalize short Windows path aliases once the components have been checked.
+    return absolute.resolve(strict=True)
+
+
+def _parts(relative: str) -> tuple[str, ...]:
+    if not isinstance(relative, str) or not relative or "\\" in relative or "\0" in relative:
+        raise ValueError("Use a relative checkout path.")
+    path = PurePosixPath(relative)
+    if (
+        path.is_absolute()
+        or path.as_posix() != relative
+        or any(part.casefold() in BUILD_DIRECTORIES for part in path.parts[:-1])
+        or any(
+            part == ".."
+            or PureWindowsPath(part).drive
+            or (os.name == "nt" and (":" in part or part.endswith((".", " "))))
+            or part.startswith(".")
+            or part.casefold() in SKIP_DIRECTORIES
+            for part in path.parts
+        )
+    ):
+        raise ValueError("Use a relative checkout path.")
+    return path.parts
+
+
+def _read(path: Path, limit: int) -> str:
+    _entry(path, stat.S_IFREG)
+    with path.open("rb") as source:
+        data = source.read(limit + 1)
+    if len(data) > limit:
+        raise ValueError("Checkout metadata exceeds the supported size.")
+    return data.decode("utf-8")
+
+
+def _contained_directory(root: Path, path: Path) -> Path:
+    absolute = Path(os.path.abspath(path))
+    try:
+        relative = absolute.relative_to(root)
+    except ValueError:
+        raise ValueError("The Git directory is outside the selected folder.") from None
+    current = root
+    for part in relative.parts:
+        current /= part
+        _entry(current, stat.S_IFDIR)
+    return current
+
+
+def _git_directory(root: Path, marker: Path, marker_info: os.stat_result) -> Path:
+    if stat.S_ISDIR(marker_info.st_mode):
+        _entry(marker, stat.S_IFDIR)
+        return marker
+    pointer = _read(marker, 16 * 1024).strip()
+    if not pointer.startswith("gitdir: "):
+        raise ValueError("The checkout has an invalid Git directory pointer.")
+    return _contained_directory(root, marker.parent / pointer.removeprefix("gitdir: "))
+
+
+def _origin(config: str) -> str:
+    in_origin = False
+    for line in config.splitlines():
+        line = line.strip()
+        if line.startswith("["):
+            in_origin = bool(re.fullmatch(r'\[(?i:remote)\s+"origin"\s*\]\s*(?:[;#].*)?', line))
+        elif in_origin:
+            match = re.fullmatch(r"(?i:url)\s*=\s*(.*)", line)
+            if match:
+                # Git writes quoted values when needed and supports comments outside quotes.
+                value = re.match(r'^("(?:[^"\\]|\\.)*"|[^#;]*)', match[1])[1].strip()
+                if value.startswith('"') and value.endswith('"'):
+                    return value[1:-1].replace(r'\"', '"').replace(r'\\', '\\')
+                return value
+    return ""
+
+
+def _remote_evidence(remote: str) -> tuple[str, str]:
+    """Return a shareable origin hash and any private local-origin evidence."""
+    if not remote:
+        return "", ""
+    if "://" in remote:
+        url = urlsplit(remote)
+        if url.scheme == "file" or not url.hostname:
+            return "", remote
+        host = url.hostname
+        port = url.port
+        authority = host if port is None else f"{host}:{port}"
+        canonical = f"{url.scheme}://{authority}{url.path}"
+    else:
+        scp = re.fullmatch(r"(?:[^/\\@:\s]+@)?(\[[^\]]+\]|[^/\\:\s]+):([^:].*)", remote)
+        if not scp or (os.name == "nt" and PureWindowsPath(remote).drive):
+            # File origins depend on the filesystem and can name unrelated repositories
+            # even when two machines or checkouts use the same spelling.
+            return "", remote
+        canonical = f"ssh://{scp[1].lower()}/{scp[2].lstrip('/')}"
+        canonical = canonical.split("?", 1)[0].split("#", 1)[0]
+    canonical = canonical.rstrip("/").removesuffix(".git")
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest(), ""
+
+
+def _fingerprint(info: os.stat_result) -> tuple[int, int, int]:
+    created = getattr(info, "st_birthtime_ns", 0)
+    if not created and os.name == "nt":
+        created = info.st_ctime_ns  # Creation time in Python 3.11 on Windows.
+    return info.st_dev, info.st_ino, created
+
+
+def _inspect(root: Path, checkout: Path, directory: os.stat_result) -> dict:
+    marker = checkout / ".git"
+    marker_info = marker.lstat()
+    gitdir = _git_directory(root, marker, marker_info)
+    git_info = _entry(gitdir, stat.S_IFDIR)
+    head = _read(gitdir / "HEAD", 16 * 1024).strip()
+    if not re.fullmatch(r"(?:ref: refs/[^\r\n]+|[0-9a-f]{40}|[0-9a-f]{64})", head):
+        raise ValueError("The checkout has an invalid Git HEAD.")
+    try:
+        common_pointer = _read(gitdir / "commondir", 16 * 1024).strip()
+    except FileNotFoundError:
+        common = gitdir
+    else:
+        if not common_pointer:
+            raise ValueError("The checkout has an empty Git common directory pointer.")
+        common = _contained_directory(root, gitdir / common_pointer)
+    common_info = _entry(common, stat.S_IFDIR)
+    _entry(common / "objects", stat.S_IFDIR)
+    config_path = common / "config"
+    config_info = _entry(config_path, stat.S_IFREG)
+    remote, local_origin = _remote_evidence(_origin(_read(config_path, 1024 * 1024)))
+    git_fingerprint = _fingerprint(git_info)
+    identity = (
+        os.path.normcase(os.fspath(checkout)),
+        _fingerprint(directory),
+        _fingerprint(marker_info),
+        marker_info.st_mtime_ns if stat.S_ISREG(marker_info.st_mode) else 0,
+        git_fingerprint,
+        _fingerprint(common_info),
+        # Config persists across commits. Its timestamp helps distinguish replacement
+        # on filesystems where a fresh init can recycle the same inode.
+        config_info.st_mtime_ns if not git_fingerprint[2] else 0,
+        remote,
+        local_origin,
+    )
+    return {
+        "identity": hashlib.sha256(repr(identity).encode("utf-8")).hexdigest(),
+        # Worktrees have distinct checkout identities but share Git storage.
+        # This grouping key is private, even when no network origin exists.
+        "repository": remote or hashlib.sha256(repr((
+            os.path.normcase(str(common)), _fingerprint(common_info)
+        )).encode("utf-8")).hexdigest(),
+        "remote": remote,
+        "name": checkout.name,
+    }
+
+
+def inspect_checkout(folder: Path, relative: str) -> dict:
+    """Read fresh evidence about one known checkout without traversing siblings."""
+    parts = _parts(relative)
+    try:
+        root = _folder(folder)
+        checkout = root.joinpath(*parts)
+        directory = _entry(root, stat.S_IFDIR)
+        current = root
+        for part in parts:
+            current /= part
+            directory = _entry(current, stat.S_IFDIR)
+        return _inspect(root, checkout, directory)
+    except (OSError, ValueError, TypeError):
+        raise ValueError("The selected checkout is unavailable or outside the discovery boundary.") from None
+
+
+def _file_dependencies(manifest: Path) -> list[str]:
+    try:
+        package = json.loads(_read(manifest, 1024 * 1024))
+    except (OSError, ValueError, RecursionError):
+        return []
+    if not isinstance(package, dict):
+        return []
+    targets = []
+    for field in DEPENDENCY_FIELDS:
+        dependencies = package.get(field)
+        if not isinstance(dependencies, dict):
+            continue
+        for value in dependencies.values():
+            if isinstance(value, str) and value.startswith("file:"):
+                relative = value.removeprefix("file:")
+                if relative and not Path(relative).is_absolute() and not PureWindowsPath(relative).drive:
+                    targets.append(relative)
+    return targets
+
+
+def discover(folder: Path, home: Path) -> tuple[dict[str, dict], dict[str, list[str]]]:
+    """Return checkout evidence and proposed product links indexed by POSIX path."""
+    try:
+        root = _folder(folder)
+        excluded_home = Path(os.path.abspath(home))
+    except (OSError, ValueError, TypeError):
+        raise ValueError("Choose an accessible folder for local checkout discovery.") from None
+    try:
+        excluded_home = _folder(excluded_home)
+    except (OSError, ValueError):
+        pass
+    if root == excluded_home:
+        raise ValueError("Choose a discovery folder other than the Home Repo.")
+
+    candidates = {}
+    pending = [(root, True)]
+    while pending:
+        directory, descend = pending.pop()
+        try:
+            directory_info = _entry(directory, stat.S_IFDIR)
+        except (OSError, ValueError):
+            continue
+        # Use the platform's name lookup to find Git metadata, including .GIT on
+        # case-insensitive filesystems. In build dirs this is the only probe.
+        try:
+            evidence = _inspect(root, directory, directory_info)
+        except (OSError, ValueError):
+            pass
+        else:
+            candidates[directory.relative_to(root).as_posix()] = evidence
+        if not descend:
+            continue
+        try:
+            children = list(directory.iterdir())
+        except OSError:
+            continue
+        for child in children:
+            if (
+                child != excluded_home
+                and not child.name.startswith(".")
+                and child.name.casefold() not in SKIP_DIRECTORIES
+            ):
+                try:
+                    _entry(child, stat.S_IFDIR)
+                except (OSError, ValueError):
+                    continue
+                pending.append((child, child.name.casefold() not in BUILD_DIRECTORIES))
+
+    return dict(sorted(candidates.items())), _propose(root, candidates)
+
+
+def _propose(root: Path, candidates: dict[str, dict]) -> dict[str, list[str]]:
+    paths = {key: PurePosixPath(key) for key in sorted(candidates)}
+    eligible = {
+        key: path for key, path in paths.items()
+        if not any(part.casefold() in WORKSPACE_DIRECTORIES for part in path.parts)
+    }
+    siblings = Counter(path.parent for path in eligible.values())
+    selection = {}
+    for key, path in eligible.items():
+        parent = path.parent
+        label = candidates[key]["name"]
+        if parent.parts and parent.name.casefold() not in COLLECTION_DIRECTORIES:
+            if siblings[parent] > 1 or path.name.casefold() in COMPONENT_DIRECTORIES:
+                label = parent.name
+        selection[key] = [label]
+
+    usages = {}
+    for key, labels in selection.items():
+        checkout = root / paths[key]
+        for target in _file_dependencies(checkout / "package.json"):
+            target_path = Path(os.path.abspath(checkout / target))
+            if not target_path.is_relative_to(root):
+                continue
+            target_key = target_path.relative_to(root).as_posix()
+            if target_key in selection and target_key != key:
+                usages.setdefault(target_key, set()).update(labels)
+    for key, labels in usages.items():
+        if len(labels) > 1:
+            selection[key] = sorted(labels, key=str.casefold)
+    return selection

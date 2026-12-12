@@ -1,0 +1,4 @@
+interface:
+  display_name: "Setup Lens"
+  short_description: "Choose local repositories for a Lens Home Repo"
+  default_prompt: "Use $setup-lens to group local repositories by product and let me review the selection."

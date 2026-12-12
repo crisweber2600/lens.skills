@@ -1,0 +1,322 @@
+"""Local setup storage. Only a complete map can become visible to readers."""
+
+import hashlib
+import json
+import os
+import re
+import stat
+import subprocess
+import tempfile
+import uuid
+from contextlib import contextmanager
+from pathlib import Path
+
+from inventory import inspect_checkout
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def digest(value):
+    return hashlib.sha256(value).hexdigest()
+
+
+def unique_fields(pairs):
+    fields = dict(pairs)
+    require(len(fields) == len(pairs), "Duplicate field in setup data.")
+    return fields
+
+
+def encode(value):
+    return (json.dumps(value, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+
+
+def local(path):
+    """Do not follow a linked state directory or write through a shared file."""
+    require(path.resolve() == path and not path.is_symlink(), "Linked setup path.")
+    if path.exists():
+        info = path.lstat()
+        require(not (getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT),
+                "Linked setup path.")
+        require(stat.S_ISDIR(info.st_mode) or (stat.S_ISREG(info.st_mode) and info.st_nlink == 1),
+                "Expected a local setup file.")
+    return path
+
+
+def store(path, data):
+    local(path)
+    handle, name = tempfile.mkstemp(dir=path.parent)
+    temporary = Path(name)
+    try:
+        with os.fdopen(handle, "wb") as stream:
+            stream.write(encode(data))
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def private_dir(parent, name):
+    path = local(parent / name)
+    path.mkdir(exist_ok=True, mode=0o700)
+    return path
+
+
+def protect(directory):
+    # A Home Repo may already have unrelated ignore rules in .lens/.
+    ignore = local(directory / ".gitignore")
+    try:
+        with ignore.open("x", encoding="utf-8") as handle:
+            handle.write("*\n")
+    except FileExistsError:
+        require(ignore.read_bytes().strip() == b"*", "Private setup directory has conflicting ignore rules.")
+
+
+@contextmanager
+def locked(home, topic):
+    """Serialize Lens writers across users and topics, including crash recovery."""
+    require(re.fullmatch("[a-z0-9]+(-[a-z0-9]+)*", topic), "Use a lowercase topic slug.")
+    root = private_dir(home, ".lens")
+    shared = private_dir(root, ".setup")
+    drafts = private_dir(private_dir(root, topic), "setup")
+    if (home / ".git").exists():
+        result = subprocess.run(["git", "--no-optional-locks", "ls-files", "-z", "--",
+                                 ".lens/.setup/", f".lens/{topic}/setup/"],
+                                capture_output=True, cwd=home, timeout=15)
+        require(not result.returncode and not result.stdout,
+                "Cannot keep setup data private. Check the Git index for tracked setup files.")
+    protect(shared)
+    protect(drafts)
+    with local(shared / "writer.lock").open("a+b") as lock:
+        if os.name == "nt":
+            import msvcrt
+            lock.seek(0)
+            msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield
+
+
+def read_map(path):
+    if not local(path).exists():
+        return None, {"version": 1, "revision": "", "products": {}, "repositories": []}
+    raw = path.read_bytes()
+    data = json.loads(raw, object_pairs_hook=unique_fields)
+    invalid = "Invalid Home Repo map. Preserve it and resolve the conflict."
+    require(isinstance(data, dict) and data.keys() == {"version", "revision", "products", "repositories"}
+            and data["version"] == 1 and isinstance(data["revision"], str) and data["revision"]
+            and isinstance(data["products"], dict) and isinstance(data["repositories"], list), invalid)
+    products = data["products"]
+    require(all(key and isinstance(label, str) and label for key, label in products.items()), invalid)
+    require(len({label.casefold() for label in products.values()}) == len(products), invalid)
+    seen = set()
+    for entry in data["repositories"]:
+        require(isinstance(entry, dict) and entry.keys() == {"id", "name", "products"}
+                and isinstance(entry["id"], str) and entry["id"] and entry["id"] not in seen
+                and isinstance(entry["name"], str) and entry["name"]
+                and isinstance(entry["products"], list)
+                and all(isinstance(key, str) and key in products for key in entry["products"])
+                and len(set(entry["products"])) == len(entry["products"]), invalid)
+        seen.add(entry["id"])
+    return digest(raw), data
+
+
+def check_inputs(draft):
+    for relative in draft["selection"]:
+        actual = inspect_checkout(Path(draft["folder"]), relative)
+        require(actual == draft["candidates"][relative],
+                "The checkout changed after discovery. Review a fresh scan.")
+
+
+def registration(draft, data, bindings):
+    """Extend existing registrations without removing other products' links."""
+    labels = {name.casefold(): key for key, name in data["products"].items()}
+    by_id = {item["id"]: item for item in data["repositories"]}
+    chosen = {}
+    for relative, products in draft["selection"].items():
+        candidate = draft["candidates"][relative]
+        repository = candidate["repository"]
+        repo_id = candidate["remote"] or bindings.get(repository, {}).get("id") or uuid.uuid4().hex
+        require(repo_id not in chosen, "Multiple checkouts match one repository. Choose a single path.")
+        chosen[repo_id] = {"repository": repository, "path": str(Path(draft["folder"]) / relative)}
+        if repo_id not in by_id:
+            by_id[repo_id] = {"id": repo_id, "name": candidate["name"], "products": []}
+            data["repositories"].append(by_id[repo_id])
+        links = by_id[repo_id]["products"]
+        for product in products:
+            label = product.casefold()
+            if label not in labels:
+                labels[label] = uuid.uuid4().hex
+                data["products"][labels[label]] = product
+            if labels[label] not in links:
+                links.append(labels[label])
+    data["revision"] = uuid.uuid4().hex
+    return {"target": data, "chosen": chosen}
+
+
+def stage_map(path, target):
+    """Resume only a byte-exact prefix of this approval's private staged map."""
+    expected = encode(target)
+    prefix = path.read_bytes() if local(path).exists() else b""
+    require(expected.startswith(prefix), "Interrupted write differs from the approved content.")
+    with path.open("ab") as stream:
+        for line in expected[len(prefix):].splitlines(keepends=True):
+            stream.write(line)
+        stream.flush()
+        os.fsync(stream.fileno())
+    require(path.read_bytes() == expected, "Staged map changed. Preserve it for review.")
+
+
+def move_new(source, destination):
+    """Install a complete file without ever overwriting a competing writer."""
+    if os.name == "nt":
+        os.rename(source, destination)  # Fails on an existing Windows destination.
+    else:
+        os.link(source, destination)
+        source.unlink()
+
+
+def publish(stage, path, base, previous):
+    # Some editors ignore writer.lock. Claim the exact predecessor, check the
+    # bytes actually claimed, then install only into the still-empty slot.
+    if base is not None and not local(previous).exists():
+        require(read_map(path)[0] == base, "Stale map. Preserve the newer edit.")
+        os.rename(path, previous)
+    try:
+        if base is not None:
+            require(digest(previous.read_bytes()) == base, "Stale map. Preserve the newer edit.")
+        move_new(stage, path)
+    except Exception:
+        if previous.exists() and not path.exists():
+            move_new(previous, path)
+        raise
+
+
+def finish_move(source, destination, expected):
+    # A POSIX process can die after link() but before unlink(). Only release
+    # the private name if both links identify this exact approved write.
+    if source.is_file() and destination.is_file() and source.samefile(destination):
+        require(not source.is_symlink() and not destination.is_symlink()
+                and source.stat().st_nlink == 2 and digest(source.read_bytes()) == expected,
+                "Cannot confirm ownership of an interrupted publication.")
+        source.unlink()
+
+
+class Registration:
+    def __init__(self, home, topic):
+        actor = digest(encode([str(Path.home().resolve()), getattr(os, "getuid", lambda: None)()]))
+        self.context = digest(encode([str(home), actor, topic]))
+        self.map_path = home / "lens-repositories.json"
+        root = home / ".lens"
+        self.folder = private_dir(private_dir(private_dir(root, topic), "setup"), actor)
+        self.state = self.folder / "draft.json"
+        self.bindings = root / ".setup" / (actor + ".json")
+
+    def load(self):
+        require(local(self.state).exists(), "No draft for this context. A foreign approval is stale.")
+        draft = json.loads(self.state.read_bytes(), object_pairs_hook=unique_fields)
+        require(draft["context"] == self.context, "Stale setup context.")
+        require(draft["revision"] == revision(draft), "Stale or modified setup draft.")
+        if draft["status"] in ("saving", "saved"):
+            require(draft["proof"] == digest(encode([draft["revision"], draft["write"]])),
+                    "Cannot confirm the interrupted write. Preserve the current map.")
+        return draft
+
+    def predecessor(self, draft):
+        return local(self.bindings.parent / (draft["revision"] + ".previous"))
+
+    def base(self):
+        current, data = read_map(self.map_path)
+        require(current is not None or not any(self.bindings.parent.glob("*.previous")),
+                "A map update was interrupted. Resume its original setup before starting another.")
+        return current, data
+
+    def save(self, draft):
+        draft["context"] = self.context
+        draft["nonce"] = uuid.uuid4().hex
+        draft["revision"] = revision(draft)
+        store(self.state, draft)
+
+    def locations(self):
+        if not local(self.bindings).exists():
+            return {}
+        return json.loads(self.bindings.read_bytes(), object_pairs_hook=unique_fields)
+
+    def restart(self, draft):
+        require(draft["status"] == "saving", "There is no interrupted approval to supersede.")
+        previous = self.predecessor(draft)
+        if not local(self.map_path).exists() and previous.exists():
+            stage = self.folder / (draft["revision"] + ".part")
+            require(local(stage).exists() and digest(previous.read_bytes()) == draft["base"],
+                    "Cannot confirm the original map. Preserve the interrupted update.")
+            move_new(previous, self.map_path)
+        store(self.folder / (draft["revision"] + ".superseded"), draft)
+        draft["status"] = "superseded"
+        store(self.state, draft)
+
+    def approve(self, draft):
+        check_inputs(draft)
+        base, current = self.base()
+        require(base == draft["base"], "Stale map. Review the changed selection first.")
+        draft["write"] = registration(draft, current, self.locations())
+        draft["proof"] = digest(encode([draft["revision"], draft["write"]]))
+        draft["status"] = "saving"
+        store(self.state, draft)
+        self.resume(draft)
+
+    def resume(self, draft):
+        require(draft["status"] in ("saving", "saved"), "This selection has no active approval.")
+        check_inputs(draft)
+        target = draft["write"]["target"]
+        stage = self.folder / (draft["revision"] + ".part")
+        previous = self.predecessor(draft)
+        expected = digest(encode(target))
+        if draft["status"] == "saving":
+            finish_move(stage, self.map_path, expected)
+        current, _ = read_map(self.map_path)
+        if current != expected:
+            require(not draft.get("publishing") or stage.exists(),
+                    "Stale map. Preserve the newer edit.")
+            if current is None and draft["base"] is None:
+                self.base()
+            claimed = (current is None and local(previous).exists() and local(stage).exists()
+                       and digest(previous.read_bytes()) == draft["base"])
+            require(draft["status"] == "saving" and (current == draft["base"] or claimed),
+                    "Stale map. Preserve the newer edit.")
+            stage_map(stage, target)
+            check_inputs(draft)
+            require(self.load() == draft, "Stale draft. Review the new selection.")
+            draft["publishing"] = True
+            store(self.state, draft)
+            publish(stage, self.map_path, draft["base"], previous)
+        self.verify(draft)
+        if draft["status"] == "saving":
+            locations = self.locations()
+            for key, item in draft["write"]["chosen"].items():
+                locations[item["repository"]] = {"id": key, "path": item["path"]}
+            store(self.bindings, locations)
+            draft["status"] = "saved"
+            store(self.state, draft)
+            if previous.exists() and digest(previous.read_bytes()) == draft["base"]:
+                previous.unlink()
+        self.verify(draft)
+
+    def verify(self, draft):
+        require("write" in draft, "This selection has not been approved.")
+        check_inputs(draft)
+        _, data = read_map(self.map_path)
+        require(data == draft["write"]["target"], "Saved map differs from the approved result.")
+        if draft["status"] == "saved":
+            locations = self.locations()
+            for key, item in draft["write"]["chosen"].items():
+                require(locations.get(item["repository"]) == {"id": key, "path": item["path"]},
+                        "The local checkout binding changed.")
+
+
+def revision(draft):
+    fields = ("context", "nonce", "folder", "candidates", "selection", "base", "clarified")
+    return digest(encode([draft[field] for field in fields]))

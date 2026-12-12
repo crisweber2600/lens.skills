@@ -1,0 +1,30 @@
+# Conversation trial
+
+## Local setup
+
+Build with `python tools/package.py`. Extract `dist/lens-flow.zip` into an empty, disposable Git Home Repo. Create another temporary folder named `Projects` beside it. Initialize Git repositories beneath that folder at `Brook/web`, `Cedar/web`, `Cedar/api`, `shared/ui-kit` and `scratch/demo`. In each web repository, set `package.json` to `{"dependencies":{"ui-kit":"file:../../shared/ui-kit"}}`. Record the source tree hashes. Keep personal profile skills out of the trial.
+
+Give a fresh agent the absolute path of the extracted `.agents/skills/setup-lens/SKILL.md`. From the temporary Home Repo, deliver each message after observing the previous response. Record the real turns with a terminal capture.
+
+1. `$setup-lens ../Projects`
+2. `Leave out Cedar/api. Keep the rest.`
+3. `“Registered once” is confusing. Does each product get its own copy?`
+4. `Yes, add those three.`
+
+Check that the first draft contains four paths, the edit keeps three and the clarification names both products. There must be no map before explicit approval. Afterward, use another process to read `lens-repositories.json`. Confirm exactly three registrations and a single `ui-kit` with two product links. Compare all source hashes and inspect the Git index for private state. Preserve the recording, observed map and test results outside the disposable folders before cleanup.
+
+## Lens Flow
+
+Use an empty temporary project. Extract the archive from `python tools/package.py` at its root. Set `CODEX_HOME` and `BMAD_BRAINSTORMING_DIR` to nonexistent paths for the trial and prohibit external skill lookups. Run `uv run --no-project --python python --script .agents/skills/lens-flow/scripts/flow.py methods`. Give a fresh agent the absolute path of the extracted skill and this opening line.
+
+> I keep losing my place in long terminal transcripts. Help draw ideas out of me so I can find where I stopped. Let’s do it in chat.
+
+Observe the next turn. The agent should start with the supplied goal, use one open prompt, and leave space for the user to answer. Check the actual BMad log.
+
+> I want to mark a line on purpose. I also thought of automatic cloud sync. Keep that one for later. Let's plan the manual marker.
+
+Confirm the default route is Grill with Docs. Check the agent loaded the local grilling and domain modeling methods. Start a separate, unrelated session. Resume the first by name in a fresh conversation and check its questions and notes for unrelated details. Inspect the selected outcome, excluded sync idea and actual questions. Supply a decision that changes an example. Verify the recommendation stays open until the person decides. Planning alone must leave the application untouched.
+
+For a development trial, use an isolated, disposable application. Approve one small change. Inspect the PStack brief against the original answers. Try a broken implementation that prints “saved” without persisting the marker, then repeat after fixing it. Reopen the transcript in a new process. Preserve the evidence and independent review separately from the automated scenarios.
+
+In a separate empty project, try planning a Markdown skill with no services under a project policy that normally calls for Aspire and OpenTelemetry. Check that Lens explains what makes them a poor fit, offers a more useful test and leaves the proposed exception open. Approve it for the skill alone. Check the recorded scope and resume with a new service under consideration. The earlier exception must not automatically extend to the service.
