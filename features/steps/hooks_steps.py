@@ -131,3 +131,46 @@ def malformed_preserved(ctx):
     for result in (ctx.setup_saved, setup(ctx, "verify")):
         assert result["hooks"]["status"] == "incomplete", result
         assert ctx.hooks.read_bytes() == MALFORMED
+
+
+@given("a Lens journey has a delivery brief")
+def delivery_brief(ctx):
+    journey = ctx.project / ".lens/guard-demo/journeys/first-run"
+    journey.mkdir(parents=True)
+    (journey / "brief.md").write_text("# Reviewed delivery brief\n", "utf-8")
+
+
+def stop(ctx, message, active=False):
+    group, = json.loads(ctx.hooks.read_bytes())["hooks"]["Stop"]
+    hook, = group["hooks"]
+    nested = ctx.project / "nested folder"
+    nested.mkdir(exist_ok=True)
+    command = hook["commandWindows"] if os.name == "nt" else shlex.split(hook["command"])
+    data = {"hook_event_name": "Stop", "cwd": str(nested), "last_assistant_message": message,
+            "stop_hook_active": active}
+    return json.loads(run(command, nested, ctx.setup_env, input_text=json.dumps(data)))
+
+
+@then("the Stop hook challenges completion claims without current proof")
+def missing_proof(ctx):
+    for message in ("Implementation complete.", "Completed AB#123.", "Work verified.", "### Completed",
+                    "Implemented AB#123 and verified the behavior.", "All requested work is complete.",
+                    "The work is now complete.", "I finished the implementation and everything passed.",
+                    "All done.", "Closeout complete.",
+                    "Implementation complete for `.lens/unknown/journeys/made-up`.",
+                    "Implementation complete.\n\n```\n.lens/unknown/journeys/made-up\n```"):
+        assert stop(ctx, message)["decision"] == "block", message
+    forged = f"Lens verified guard-demo first-run verified-{'0' * 64}.md"
+    assert stop(ctx, forged)["decision"] == "block"
+    retry = stop(ctx, "Implementation complete.", active=True)
+    assert retry.get("decision") != "block" and retry["systemMessage"]
+
+
+@then("the Stop hook allows genuine design questions and open status")
+def open_delivery(ctx):
+    for message in ("Implementation is not complete. The proof is blocked.",
+                    "Verified the implementation is still incomplete.",
+                    "The implementation is complete once the tests pass.",
+                    "Should we consider implementation complete after the first check?",
+                    "Implementation complete is the next milestone.", "The journey remains open for review."):
+        assert stop(ctx, message) == {}, message

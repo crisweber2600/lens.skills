@@ -44,7 +44,7 @@ class TicketDeliveryTest(unittest.TestCase):
         self.flow("approve", "register", stage, revision, "--by", "Trial user",
                   "--reason", "Matches the agreed approval and readback.")
 
-    def prepare(self):
+    def prepare(self, *, combined=False):
         self.flow("start", "--topic", "Setup", "--goal", "Register an empty Home Repo")
         self.flow("note", "user", "idea", "unshared-brainstorm-marker")
         self.flow("plan", "wayfinder", "--guided", "--outcome", "Save the approved draft",
@@ -69,19 +69,80 @@ class TicketDeliveryTest(unittest.TestCase):
             "architecture.md": "Persist and reopen the local registry.",
         }.items():
             (self.journey / name).write_text(content, encoding="utf-8")
+        if combined:
+            return
         self.approve("approach")
         self.approve("journey")
         self.scoped("tickets", fails=True)
         self.approve("architecture")
 
     def review(self):
-        self.scoped("review", "--by", "Design reviewer", "--result", "The work follows the scenarios.")
+        self.scoped("review", "--accepted", "--by", "Design reviewer", "--result", "The work follows the scenarios.")
 
     def handoff(self):
         self.review()
         self.approve("development")
         self.scoped("handoff")
         return (self.journey / "brief.md").read_text(encoding="utf-8")
+
+    def test_combined_review_requires_current_authority_dispatch_and_proof(self):
+        self.prepare(combined=True)
+        self.scoped("checkpoint", "--step", "Implementation complete", "--version", "1", "--next", "Close",
+                    fails=True)
+        self.scoped("complete", fails=True)
+        authority = "--authorize-development"
+        revision = self.flow("present", "register", "combined", authority)
+        approval = ("approve", "register", "combined", revision, "--by", "Operator", "--reason", "Local fix")
+        self.flow(*approval, fails=True)
+        self.write_work(self.definitions())
+        self.flow(*approval, authority, fails=True)
+        self.work.unlink()
+        self.flow(*approval, authority)
+        self.scoped("handoff", fails=True)
+        self.scoped("review", "--by", "Reader", "--result", "Unresolved findings", fails=True)
+        self.review()
+        self.scoped("handoff")
+        self.assertTrue(json.loads(self.scoped("dispatch"))["preview"])
+        self.assertIn("Dispatch", self.scoped("check", "success", "--", sys.executable, "-V", fails=True))
+        self.scoped("dispatch", "--implementer", "Design reviewer", fails=True)
+        self.scoped("dispatch", "--implementer", "Worker")
+        self.scoped("check", "success", "--", sys.executable, "-V")
+        self.scoped("checkpoint", "--step", "Unit tests passed", "--version", "1", "--next", "Gather proof")
+        self.scoped("complete", fails=True)
+        self.assertFalse(json.loads(self.scoped("board"))["verified"])
+        (self.journey / "architecture.md").write_text("Different approach", encoding="utf-8")
+        self.scoped("handoff", fails=True)
+        self.scoped("complete", fails=True)
+
+    def test_combined_design_alone_does_not_authorize_development(self):
+        self.prepare(combined=True)
+        self.approve("combined")
+        self.review()
+        self.scoped("handoff", fails=True)
+        self.approve("development")
+        self.scoped("handoff")
+
+    def test_legacy_worktree_must_share_registered_git_metadata(self):
+        self.prepare()
+        self.handoff()
+        self.scoped("dispatch", "--implementer", "Worker")
+        sibling = Path(tempfile.mkdtemp(prefix="lens-linked-", dir=self.home.parent))
+        self.addCleanup(subprocess.run, ["git", "worktree", "remove", str(sibling)], cwd=self.home, env=self.env)
+        (self.home / "server.py").write_text("print('ok')", encoding="utf-8")
+        (self.home / ".lens/repos.json").write_text('{"repos":{"service":"."}}', encoding="utf-8")
+        for args in (["add", "server.py"], ["-c", "user.name=Trial", "-c", "user.email=test@example.invalid",
+                       "commit", "-qm", "Test source"], ["worktree", "add", "-q", "--detach", str(sibling)]):
+            subprocess.run(["git", *args], cwd=self.home, env=self.env, check=True)
+        self.scoped("check", "--source", f"worktree:service:{sibling.name}:server.py",
+                    "success", "--", sys.executable, "-V")
+        self.scoped("check", "--source", "worktree:service:..:server.py",
+                    "success", "--", sys.executable, "-V", fails=True)
+        with tempfile.TemporaryDirectory(prefix="alias-", dir=sibling.parent) as copied:
+            alias = Path(copied)
+            (alias / ".git").write_bytes((sibling / ".git").read_bytes())
+            (alias / "server.py").write_bytes((sibling / "server.py").read_bytes())
+            self.scoped("check", "--source", f"worktree:service:{alias.name}:server.py",
+                        "success", "--", sys.executable, "-V", fails=True)
 
     def definitions(self):
         return {
@@ -157,7 +218,9 @@ class TicketDeliveryTest(unittest.TestCase):
         updated, = (document for document in (self.journey / "delivery").glob("*/tickets/reject.md")
                     if document != reject)
         self.flow("present", "register", "development", fails=True)
+        self.approve("combined")
         brief = self.handoff()
+        updated = self.journey / "delivery" / json.loads(self.scoped("board"))["revision"] / "tickets/reject.md"
         self.assertIn("tickets/save.md", brief)
         self.assertIn("tickets/reject.md", brief)
         for private in ("unshared-brainstorm-marker", "unrelated-decision-marker"):
@@ -165,7 +228,7 @@ class TicketDeliveryTest(unittest.TestCase):
 
         self.assertEqual(self.states(), {"save": "ready", "reject": "blocked"})
         self.scoped("dispatch", "reject", fails=True)
-        first = json.loads(self.scoped("dispatch"))
+        first = json.loads(self.scoped("dispatch", "--implementer", "Worker"))
         self.assertEqual(first["ticket"]["id"], "save")
         self.assertEqual(first["examples"], {"success": CASES["success"]})
         self.assertTrue((self.journey / first["snapshot"] / "logic.mmd").exists())
@@ -186,9 +249,10 @@ class TicketDeliveryTest(unittest.TestCase):
         }), encoding="utf-8")
         success = self.scoped("attest", "success", "evidence/success.json").split()[-1]
         self.accept_save("Trial observer", fails=True)
+        self.accept_save("Worker", fails=True)
         self.accept_save("Ticket reviewer")
         self.assertEqual(self.states()["reject"], "ready")
-        self.assertEqual(json.loads(self.scoped("dispatch"))["ticket"]["id"], "reject")
+        self.assertEqual(json.loads(self.scoped("dispatch", "--implementer", "Worker"))["ticket"]["id"], "reject")
         capture2, second_run = self.check("boundary")
         downstream = "Readback: current draft preserved and registry absent."
         self.assertIn(downstream, capture2.read_text(encoding="utf-8"))
@@ -215,6 +279,7 @@ class TicketDeliveryTest(unittest.TestCase):
         self.check("success", fails=True, integrated=True)
         self.scoped("accept-ticket", "reject", "--by", "Ticket reviewer", "--result", downstream)
         self.assertIn("--integrated", self.scoped("finish", "evidence/review.json", fails=True))
+        self.scoped("complete", fails=True)
         for case, initial in (("success", run), ("boundary", second_run)):
             _, combined_run = self.check(case, integrated=True)
             self.assertNotEqual(initial, combined_run)
@@ -230,6 +295,7 @@ class TicketDeliveryTest(unittest.TestCase):
         (evidence / "combined/review.json").write_text(json.dumps(review), encoding="utf-8")
         self.scoped("finish", "evidence/combined/review.json")
         self.assertIn("Verified journey", self.scoped("report"))
+        self.assertIn("Lens verified delivery register verified-", self.scoped("complete"))
         self.assertEqual(self.states(), {"save": "verified", "reject": "verified"})
         final, = (self.journey / "verification").glob("verified-*.json")
         accepted = json.loads(final.read_bytes())["tickets"]
@@ -238,6 +304,7 @@ class TicketDeliveryTest(unittest.TestCase):
 
         original = capture.read_bytes()
         capture.write_bytes(original + b"Changed after ticket review.\n")
+        self.scoped("complete", fails=True)
         self.assertEqual(self.states()["reject"], "blocked")
         self.scoped("report", fails=True)
         capture.write_bytes(original)

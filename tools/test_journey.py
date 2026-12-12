@@ -73,7 +73,7 @@ class Journey(unittest.TestCase):
         return folder
 
     def review(self):
-        self.command("review", "--journey", "save", "--by", "External", "--result", "Checked against the trial")
+        self.command("review", "--journey", "save", "--accepted", "--by", "External", "--result", "Checked against the trial")
 
     def test_wayfinder(self):
         self.command("map", "--decline")

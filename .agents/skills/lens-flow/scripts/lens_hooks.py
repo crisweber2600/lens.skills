@@ -25,9 +25,21 @@ CONTEXT = {
                     "Use local skills and resume only the relevant product and topic.",
     "UserPromptSubmit": f"Apply {SKILL} to this request. Honor the current Lens stage, approvals and verification.",
 }
+EVENTS = (*CONTEXT, "Stop")
 
 
 def handler(event):
+    if event == "Stop":
+        relative = (Path(SKILL).parent / "scripts/lens_stop.py").as_posix()
+        # Locate only the current Git root, including linked Git worktrees.
+        code = ("import pathlib,runpy;cwd=pathlib.Path.cwd().resolve();"
+                "home=next((p for p in (cwd,*cwd.parents) if (p/'.git').exists()),None);"
+                f"script=home/'{relative}' if home else None;"
+                "runpy.run_path(str(script),run_name='__main__') if script and script.is_file() "
+                "and script.resolve()==script and (home/'.codex/hooks.json').is_file() else print('{}')")
+        command = f'-I -S -c "{code}"'
+        return {"type": "command", "command": "python3 " + command, "commandWindows": "python " + command,
+                "timeout": 30, "statusMessage": "Lens Flow Stop"}
     # A fixed message works from subdirectories and never interpolates a prompt or checkout path.
     command = f'-I -S -c "print({CONTEXT[event]!r})"'
     return {"type": "command", "command": "python3 " + command, "commandWindows": "python " + command,
@@ -102,7 +114,7 @@ def merge(raw):
     hooks = data.setdefault("hooks", {})
     validate_groups(hooks)
     changed = False
-    for event in CONTEXT:
+    for event in EVENTS:
         expected = handler(event)
         groups = hooks.setdefault(event, [])
         matches = [(group, item) for group in groups for item in group["hooks"]
@@ -153,7 +165,7 @@ def publish(path, before, after, previous):
 
 def project_hooks(home, *, install=False):
     """Run updates under the setup writer lock. Readback does not grant runtime trust."""
-    result = {"status": "incomplete", "file": FILE, "events": list(CONTEXT),
+    result = {"status": "incomplete", "file": FILE, "events": list(EVENTS),
               "trust": "Review project hooks in Codex Settings > Hooks or /hooks.", "warnings": []}
     warnings = result["warnings"]
     try:

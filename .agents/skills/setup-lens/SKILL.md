@@ -15,11 +15,13 @@ The remaining commands below replace `scan ...`. Use a separate lowercase topic 
 
 ## Follow Lens automatically
 
-Include one short note in the first setup proposal. Approval also adds a Lens instruction to the Home Repo's `AGENTS.md` and two project hooks in `.codex/hooks.json`. An existing nonempty `AGENTS.override.md` also gets the instruction. Keep the scope to the Home Repo. Leave registered checkouts and the user's global settings alone.
+Include one short note in the first setup proposal. Approval also adds a Lens instruction to the Home Repo's `AGENTS.md` and three project hooks in `.codex/hooks.json`. An existing nonempty `AGENTS.override.md` also gets the instruction. Keep the scope to the Home Repo. Leave registered checkouts and the user's global settings alone.
 
 Registration and workflow approval each install this guidance automatically, including empty setup and resumed saves. Check `hooks.status` on the corresponding verification. For an existing Home Repo that needs the hooks, use `hooks-install` and reopen with `hooks-verify`. If `incomplete`, explain the specific warning and preserve user edits. Keep the saved map and workflow intact.
 
-`configured` confirms the files only. Tell the user once to open the trusted Home Repo, review the two Lens hooks in Codex **Settings > Hooks** or `/hooks`, then start a new chat. Never approve hooks or change trust on their behalf. Session start and prompt submission remind the agent to follow the installed Lens Flow. A reminder grants no approval and never restarts setup.
+`configured` confirms the files only. Tell the user once to open the trusted Home Repo, review the three Lens hooks in Codex **Settings > Hooks** or `/hooks`, then start a new chat. Never approve hooks or change trust on their behalf. Session start and prompt submission remind the agent to follow the installed Lens Flow. A reminder grants no approval and never restarts setup.
+
+Stop checks recognized completion claims against the current local journey proof. For a Lens closeout, include the exact `Lens verified` line printed by `flow complete`. When the Home Repo has multiple Lens journeys, name each journey in the completion statement using its `.lens/<topic>/journeys/<journey>` path. Stop can prompt one correction, then warn if the revised message still lacks proof. Its text check supplements the CLI gate. It activates only in a trusted Codex session inside the installed Home Repo.
 
 ## Register repositories
 

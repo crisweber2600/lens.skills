@@ -39,6 +39,12 @@ Bind work to one project root and one topic. Start a new topic without loading p
 
 Give delegates fresh context with the selected project, topic, local method path and the minimum relevant material. Exclude unrelated sessions and raw brainstorming history. Keep the skill folder free of working notes, user configuration and generated artifacts. When designing Lens itself, use exactly this workflow and keep its decisions in its own topic.
 
+## Require PStack proof for delivery
+
+Never mark implementation complete, close a ticket or describe delivery as verified from a checkpoint, test summary, review note or tracker status. This applies to incidents and combined reviews too. Use the [journey approval path](references/journey.md), reviewed handoff, [PStack dispatch and ticket acceptance](references/tickets.md#deliver-one-ready-ticket) and [independent verification](references/proof.md). An approval to combine meetings or substitute CLI evidence changes only that part of the workflow.
+
+Before reporting a completed delivery, reopen the report and run `flow complete <topic> --journey <id>` in a fresh process. Include its exact output on its own line and link the report in the completion statement using the `.lens/<topic>/journeys/<id>/verification/` path. If anything fails or is missing, keep delivery open, repair the gap within scope or state the blocker. Separate local acceptance from production results.
+
 ## Pick up the thread
 
 For a new idea, begin with [brainstorming](references/brainstorm.md). If the user already supplied a complete brainstorm, capture it with attribution and go directly to their chosen outcome. Never invent the conversation.

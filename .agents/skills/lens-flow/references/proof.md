@@ -2,6 +2,10 @@
 
 Run these commands from the target project root with the local Lens Flow helper. Use the current brief and the approved cases. Keep the receipts, manifests, captures and reports under the selected scope. A mapped journey uses its own directory under `.lens/<topic>/journeys/<journey>/`. Select that journey with `--journey <journey>` after the topic argument. An ordinary topic uses `.lens/<topic>/`.
 
+## Require a current assignment
+
+After approved handoff, run `flow dispatch <topic> --journey <id> [ticket] --implementer "worker identity"` for each ready ticket before its checks. A plain preview is for planning. Dispatch records who owns the work. It cannot prove that they executed it. Inspect the actual commands, outcomes and independent findings. Never reuse a historical summary as an observation. For a linked worktree of a repository in a legacy `.lens/repos.json` map, use `--source worktree:<registered-name>:<sibling-folder>:<relative-file>`. The worktree must belong to that same Git repository.
+
 ## Record the real result
 
 For a journey use [the ticket board](tickets.md#deliver-one-ready-ticket) to select ready work. Attest the assigned examples before seeking independent ticket acceptance. For a multi-ticket journey, record each acceptance in dependency order. Rerunning a prerequisite check reopens dependent evidence.
@@ -87,5 +91,7 @@ Save the reviewer's result as a JSON manifest under `evidence/`. Every case in t
 Omit `prototype` only for an ordinary topic without an approved prototype and compare the behavior with the reviewed brief. For an approved transcript exception use `"kind": "transcript"`, omit `marker_at`, and reference the separate transcript. Set `accepted` to true only after every required case and the recording support the approved behavior and blocking findings are resolved.
 
 Run `flow finish <topic> evidence/review-<run>.json`. Retain the printed Markdown report path. Run `flow report <topic>` to revalidate the currently saved result. A new receipt, failed command, watched source change, changed artifact or changed approval can leave the current result open even when earlier reports remain on disk. Keep failed receipts and earlier evidence.
+
+For every delivery, run `flow complete <topic> --journey <id>` in a fresh process. It revalidates the saved report and prints one `Lens verified` line with the exact report filename. Use it only for this revision and include the link in the same statement as the delivery claim. A checkpoint stores working notes. It cannot grant completion. Legacy standalone reports remain readable. Use a reviewed journey for a new delivery.
 
 The helper checks scope, freshness, hashes, provenance bindings and required review fields. It does not establish a person's identity, play a recording, recognize all manipulations or judge whether a capture proves the promised behavior. Those judgments belong to the independent reviewer. Local proof records assume trusted control of the checkout and the harness.

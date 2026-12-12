@@ -24,3 +24,9 @@ Feature: Keep Lens guidance active in the Home Repo
     When I approve the current setup proposal
     Then the verified map has exactly the approved repository and product links
     And setup reports incomplete hooks and preserves the malformed file
+
+  Scenario: Stop checks Lens delivery claims from a nested working directory
+    Given a Lens journey has a delivery brief
+    When I install the Lens hooks twice without a setup draft
+    Then the Stop hook challenges completion claims without current proof
+    And the Stop hook allows genuine design questions and open status

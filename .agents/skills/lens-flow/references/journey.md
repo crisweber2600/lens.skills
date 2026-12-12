@@ -34,6 +34,14 @@ Do not substitute the latest token, infer authorization from a compliment or tur
 | `architecture` | Put viable implementation options in `architecture.md` with the recommendation, cost, risks, scaling path and trade-offs. Explain the effect of defaults and exceptions. Get a decision on the implementation proposal. |
 | `development` | After independent review, offer to hand off only this journey, keep iterating or stop at the approved plan. An explicit request to build the current reviewed scope is required. |
 
+## Combine reviews when authorized
+
+One conversation can cover several decisions. Keep the same approach, prototype, Mermaid flow, BDD cases, architecture and ticket files. An approved CLI transcript can document a nonvisual journey. Record that choice in the scope. It still needs the actual observed run and downstream readback.
+
+Use `flow present <topic> <id> combined` to prepare the exact design and ticket revision. Review the materials and generated delivery packet with the user. Run `flow approve <topic> <id> combined <revision> --by "…" --reason "…"` only for the scope they authorized. When the instruction explicitly covers local implementation too, include `--authorize-development` on **both** commands and record the basis. Never infer that authority from combining meetings. Honor prior explicit authority for the same scope without inventing new decisions.
+
+Obtain independent review of the current design and tickets. Run `flow review <topic> --journey <id> --accepted --by "…" --result "…"` only after clearance. Without combined development authority, present and approve development separately. Resume at handoff and dispatch. Combined acceptance never replaces PStack checks, individual ticket acceptance, integrated reruns, independent review of the result or final proof. Changed design inputs or ticket assignments require a new presentation.
+
 ## Run a short feedback loop
 
 Use ImageGen for UI layout alternatives early. Choose a layout with the user, then build the interactive version using mock data where useful. A picture cannot replace the working journey. Have the user try it without instructions, labels explaining the test or narration of implementation steps. Keep information and controls minimal.
@@ -70,4 +78,4 @@ Feature: Save a marker
 
 Replace that illustration with the actual agreed behavior. Confirm shared understanding of each rule. Verify the Mermaid renders and the cases express the business logic. Matching text alone cannot decide either. Include a case for any material risk of a false success.
 
-After the architecture decision, [turn the decisions into a spec, stories and tickets](tickets.md). Give the user a short review of the outcomes and dependencies for this journey. Send that breakdown, scoped decisions, reviewed material, constraints and evidence for [independent review](decide.md). Check for missing requirements from the parent plan and unrelated scope. Resolve findings, then run `flow review <topic> --journey <id> --by "…" --result "…"`. Present the development decision. After its approval run `flow handoff <topic> --journey <id>`. Use the [build guide](build.md) and [proof protocol](proof.md) with the same journey throughout.
+After the architecture decision, [turn the decisions into a spec, stories and tickets](tickets.md). Give the user a short review of the outcomes and dependencies for this journey. Send that breakdown, scoped decisions, reviewed material, constraints and evidence for [independent review](decide.md). Check for missing requirements from the parent plan and unrelated scope. Resolve findings, then run `flow review <topic> --journey <id> --accepted --by "…" --result "…"`. Present the development decision. After its approval run `flow handoff <topic> --journey <id>`. Use the [build guide](build.md) and [proof protocol](proof.md) with the same journey throughout.

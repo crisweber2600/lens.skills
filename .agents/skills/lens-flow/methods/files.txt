@@ -67,6 +67,7 @@ scripts/flow.py
 scripts/inventory.py
 scripts/journey.py
 scripts/lens_hooks.py
+scripts/lens_stop.py
 scripts/polyglot.py
 scripts/proof.py
 scripts/refresh.py

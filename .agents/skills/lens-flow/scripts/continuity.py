@@ -51,6 +51,13 @@ def context(folder):
     return key(dict(plan=selection(folder, plan) if scoped else plan, product=product(topic)))
 
 
+def completion_claim(step):
+    from lens_stop import completion_claims
+    return any(completion_claims(step)) or bool(re.search(
+        r"(?i)\b(?:validation|verification|pstack|release|development|delivery) (?:is )?"
+        r"(?:done|complete[d]?|verified|delivered|shipped|finished|closed|passed)\b", step))
+
+
 def checkpoint(folder, args, sources):
     values = json.loads(args.inputs)
     require(isinstance(values, dict), "Use a JSON object of safe mock inputs.")
@@ -80,6 +87,8 @@ def restore(folder, sources, revision=None, summary=False):
     path = local(local(folder / "checkpoints") / f"{revision}.json")
     record = json.loads(path.read_bytes())
     require(key(record) == revision and record["scope"] == identity(folder), "Foreign or edited checkpoint.")
+    if completion_claim(record["step"]):
+        record["step"] = "Historical checkpoint. Use flow complete to establish delivery status."
     differences = []
     if record.get("context") != context(folder):
         differences.append("decisions or scope")
@@ -100,7 +109,7 @@ def restore(folder, sources, revision=None, summary=False):
             differences.append("prototype")
         record["saved_prototype"] = str(archive)
     if summary:
-        print(f"Resume {record['step']} · {record['version']} · Next {record['next']}")
+        print(f"Work note only · Resume {record['step']} · {record['version']} · Next {record['next']}")
         for blocker in record["blockers"]:
             print(f"Blocked by {blocker}")
         if differences:

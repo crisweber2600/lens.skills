@@ -139,6 +139,9 @@ def brief_for(folder, plan_text, args, reviewed=None):
     path = local(folder / "decision-review.json")
     if args.action == "review":
         review = dict(inputs=fingerprint, reviewer=args.by, result=args.result)
+        if reviewed:
+            require(args.accepted, "Resolve open findings and explicitly record --accepted after independent review.")
+            review["accepted"] = True
         store(path, review)
         print(f"Recorded decision review in {path}.")
         return
@@ -184,12 +187,42 @@ def checkout_for(folder, root, key):
     return discover_checkout(*matches[0])
 
 
+def sibling_worktree(root, name, sibling):
+    """Support a linked checkout of a repository registered in a legacy Home Repo."""
+    require(not (root / "lens-repositories.json").exists(), "Use the current Home Repo's registered checkout.")
+    require(re.fullmatch(r"[A-Za-z0-9_.-]+", sibling) and sibling not in (".", ".."), "Invalid worktree name.")
+    repos = json.loads(local(root / ".lens/repos.json").read_bytes())["repos"]
+    base = (root / repos[name]).resolve(strict=True)
+    checkout = local(base.parent / sibling)
+
+    def git_directory(path):
+        output = subprocess.check_output(
+            ["git", "-C", str(path), "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir"],
+            encoding="utf-8", timeout=10).splitlines()
+        require(len(output) == 2 and Path(output[0]).resolve() == path, "Expected a Git worktree root.")
+        return Path(output[1]).resolve()
+
+    require(git_directory(base) == git_directory(checkout), "Worktree does not belong to this registered repository.")
+    listed = subprocess.check_output(["git", "-C", str(base), "worktree", "list", "--porcelain", "-z"],
+                                     encoding="utf-8", timeout=10)
+    require(any(Path(field[9:]) == checkout for field in listed.split("\0") if field.startswith("worktree ")),
+            "Expected a listed worktree of this registered repository.")
+    return checkout
+
+
 def sources(folder, paths):
     root = Path.cwd().resolve()
     result = {}
+    worktrees = {}
     for name in paths:
         anchor = root
-        if name.startswith("repo:"):
+        if name.startswith("worktree:"):
+            _, key, sibling, relative = name.split(":", 3)
+            if (key, sibling) not in worktrees:
+                worktrees[key, sibling] = sibling_worktree(root, key, sibling)
+            anchor = worktrees[key, sibling]
+            file = anchor.joinpath(*proof.relative_components(relative))
+        elif name.startswith("repo:"):
             _, key, relative = name.split(":", 2)
             anchor = checkout_for(folder, root, key)
             file = anchor.joinpath(*proof.relative_components(relative))
@@ -211,13 +244,15 @@ def sources(folder, paths):
     return result
 
 
-def check(folder, case, command, fingerprint, watched, prerequisites=None, integrated=False):
+def check(folder, case, command, fingerprint, watched, prerequisites=None, integrated=False, assignment=None):
     require(command, "Supply a check command after --")
     run_id = uuid.uuid4().hex
     record = dict(brief=fingerprint, case=case, command=command, cwd=str(Path.cwd()), run=run_id,
                   started=datetime.now(timezone.utc).isoformat(), exit=None)
     if prerequisites:
         record["prerequisites"] = prerequisites
+    if assignment:
+        record["pstack"] = assignment
     target = private_dir(folder, "integration") if integrated else folder
     path = local(target / f"{case}.json")
     archive = private_dir(private_dir(target, "attempts"), case)
@@ -284,6 +319,8 @@ def run(args):
         journey.read_scope(folder)
         journey.product(topic)
     if args.action == "checkpoint":
+        require(not continuity.completion_claim(args.step),
+                "Checkpoints are work notes. Use flow complete for a current PStack completion claim.")
         return continuity.checkpoint(folder, args, sources)
     if args.action == "restore":
         return continuity.restore(folder, sources, args.revision)
@@ -295,7 +332,7 @@ def run(args):
     raw = plan_path.read_text("utf-8")
     plan = yaml.safe_load(raw)
     todo = next_step(plan)
-    if args.action == "tracker":
+    if args.action in ("tracker", "complete"):
         require(all("depends_on" not in item or item["depends_on"] == continuity.basis(plan["decisions"], name)
                     for name, item in plan["decisions"].items()), "Decisions changed. Resume the topic first.")
     elif continuity.invalidate_changed(topic, plan):
@@ -306,6 +343,7 @@ def run(args):
     if args.action == "journey":
         return journey.create(topic, plan, args)
     scoped = folder != topic
+    require(args.action != "complete" or scoped, "Select a reviewed journey for delivery completion.")
     integrated = getattr(args, "integrated", False)
     require(not integrated or scoped, "Use --integrated only with a multi-ticket journey.")
     if scoped:
@@ -374,15 +412,23 @@ def run(args):
     fingerprint = digest(brief)
     prerequisites = None
     accepted = None
-    if scoped and args.action not in ("status", "review"):
+    assignment = None
+    if scoped and args.action != "review":
         rows = tickets.board(folder, plan, fingerprint, sources, args if args.action == "accept-ticket" else None)
         cleared = len(rows) == 1 or all(row["state"] == "accepted" for row in rows)
         if args.action == "dispatch":
-            print(json.dumps(tickets.dispatch(plan, rows, args.ticket), ensure_ascii=False))
+            task = tickets.dispatch(plan, rows, args.ticket)
+            if args.implementer:
+                row = task["ticket"]
+                task["pstack"] = tickets.assignment(folder, plan, fingerprint, row["id"], row["prerequisites"],
+                                                     implementer=args.implementer)
+            else:
+                task["preview"] = True
+            print(json.dumps(task, ensure_ascii=False))
             return
         if len(rows) > 1 and cleared:
             accepted = {row["id"]: row["acceptance"] for row in rows}
-        if args.action in ("finish", "report"):
+        if args.action in ("finish", "report", "complete"):
             require(cleared, "Obtain independent acceptance of every ticket before integrated verification.")
         if integrated:
             require(accepted, "Accept every ticket in a multi-ticket journey before integrated checks.")
@@ -395,7 +441,10 @@ def run(args):
                 args.source = sorted(set(args.source))
         elif args.action in ("check", "attest"):
             prerequisites = tickets.dependencies(rows, args.case)
-        if args.action in ("board", "accept-ticket"):
+            if args.action == "check":
+                owner = next(row["id"] for row in rows if args.case in row["cases"])
+                assignment = tickets.assignment(folder, plan, fingerprint, owner, prerequisites)
+        if args.action in ("board", "accept-ticket", "status"):
             verified = False
             if cleared:
                 try:
@@ -407,6 +456,10 @@ def run(args):
             if verified:
                 for row in rows:
                     row["state"] = "verified"
+            if args.action == "status":
+                print("Delivery verified by current PStack report." if verified else
+                      "Delivery open. Current PStack proof and independent acceptance required.")
+                return
             print(json.dumps(dict(revision=plan["delivery"]["revision"], verified=verified, tickets=rows),
                              ensure_ascii=False))
             return
@@ -417,7 +470,7 @@ def run(args):
         return
     if args.action == "check":
         require(args.case in plan["examples"], "Unknown example.")
-        return check(folder, args.case, args.command, fingerprint, args.source, prerequisites, integrated)
+        return check(folder, args.case, args.command, fingerprint, args.source, prerequisites, integrated, assignment)
     print(f"PStack | {path} | saved checks for this brief")
     for case in plan["examples"]:
         receipt = local(folder / f"{case}.json")
@@ -471,6 +524,7 @@ def main():
     for field in ("constraint", "park"):
         plan.add_argument("--" + field, type=nonempty, action="append", default=[])
     commands["review"].add_argument("--by", type=nonempty, required=True)
+    commands["review"].add_argument("--accepted", action="store_true")
     commands["review"].add_argument("--result", type=nonempty, required=True)
     commands["check"].add_argument("--source", action="append", default=[])
     commands["check"].add_argument("--integrated", action="store_true")

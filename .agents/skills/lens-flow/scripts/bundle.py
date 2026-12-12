@@ -11,7 +11,7 @@ REFRESH_SKILL = SKILL.with_name("lens-refresh")
 REFRESH_FILES = ("SKILL.md", "agents/openai.yaml")
 SETUP_HELPERS = ("scripts/inventory.py", "scripts/setup_lens.py", "scripts/registration.py")
 REQUIRED = (
-    "SKILL.md", "scripts/bundle.py", "scripts/flow.py", "scripts/lens_hooks.py",
+    "SKILL.md", "scripts/bundle.py", "scripts/flow.py", "scripts/lens_hooks.py", "scripts/lens_stop.py",
     "scripts/journey.py", "scripts/continuity.py", "scripts/workflow_settings.py",
     "scripts/tickets.py", "references/tickets.md",
     "scripts/proof.py", "scripts/refresh.py", "scripts/remotes.py", "scripts/wiki.py",

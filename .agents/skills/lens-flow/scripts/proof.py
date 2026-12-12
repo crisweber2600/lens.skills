@@ -127,8 +127,8 @@ def current_receipt(folder, case, fingerprint, source_hashes, *, integrated=Fals
     root = Path.cwd().resolve()
     watches_project_file = False
     for name in watched:
-        if name.startswith("repo:"):
-            locator = re.fullmatch(r"repo:([A-Za-z0-9_.-]+):(.+)", name)
+        if name.startswith(("repo:", "worktree:")):
+            locator = re.fullmatch(r"(?:repo|worktree:[^:]+):([A-Za-z0-9_.-]+):(.+)", name)
             require(locator, f"Invalid registered repository source: {name}")
             parts = relative_components(locator[2])
             require(all(part.casefold() != ".lens" for part in parts),
@@ -268,6 +268,13 @@ def verify_review(folder, plan, review, receipts, observed, final_key):
     reviewer = statement(review.get("reviewer"), "independent reviewer")
     require(all(reviewer.casefold() != row["data"]["observer"].strip().casefold()
                 for row in observed.values()), "Reviewer and case observers must be different.")
+    if "delivery" in plan:
+        for case, receipt in receipts.items():
+            original = receipt
+            if len(plan["delivery"]["tickets"]) > 1:
+                original, _ = read_json(file_at(folder, f"{case}.json"))
+            require(reviewer.casefold() != original["pstack"]["implementer"].strip().casefold(),
+                    "Choose a reviewer independent of implementation.")
     checks = mapping(review.get("checks"), "reviewed cases")
     require(checks.keys() == observed.keys(), "Independent review must cover every current case.")
     for case, check in checks.items():
@@ -324,6 +331,14 @@ def render(identity, plan, observed, review):
         "Reviewed [brief](../brief.md).",
         "",
     ]
+    if "delivery" in plan:
+        packet = plan["delivery"]
+        rows.extend(["## PStack tickets", ""])
+        for name, task in packet["tickets"].items():
+            ref = packet["references"].get(name, "")
+            link = f"../delivery/{packet['revision']}/tickets/{name}.md"
+            rows.append(f"- [{name}](<{link}>) {ref} · {task['title']} · {', '.join(task['cases'])}")
+        rows.append("")
     for case, row in observed.items():
         data = row["data"]
         rows.extend([
@@ -358,20 +373,24 @@ def add_commands(actions):
         ("attest", "Record a case observation against its latest check receipt."),
         ("finish", "Validate the current proof and record independent acceptance."),
         ("report", "Revalidate and show the current verification report."),
+        ("complete", "Revalidate current proof and print the completion marker for the harness."),
     ):
         action = actions.add_parser(command, help=help_text)
         action.set_defaults(proof_action=True)
         action.add_argument("name")
-        action.add_argument("--journey")
+        action.add_argument("--journey", required=command == "complete")
         if command == "attest":
             action.add_argument("--integrated", action="store_true")
             action.add_argument("case")
-        if command != "report":
+        if command not in ("report", "complete"):
             action.add_argument("manifest")
 
 
 def observed_case(folder, plan, case, fingerprint, source_hashes, dependencies=None, *, integrated=False):
     receipt, digest = current_receipt(folder, case, fingerprint, source_hashes, integrated=integrated)
+    if "delivery" in plan and not integrated:
+        from tickets import check_assignment
+        check_assignment(folder, plan, fingerprint, case, receipt)
     if dependencies is not None:
         require(receipt.get("prerequisites", {}) == dependencies, "Ticket prerequisites changed. Repeat the check.")
     name = observation_name(case, receipt)
@@ -395,6 +414,9 @@ def run(args, folder, plan, fingerprint, source_hashes, *, accepted=None, prereq
         data, _ = read_json(file_at(folder, args.manifest, "evidence"))
         receipt, digest = current_receipt(folder, case, fingerprint, source_hashes,
                                           integrated=getattr(args, "integrated", False))
+        if "delivery" in plan and not getattr(args, "integrated", False):
+            from tickets import check_assignment
+            check_assignment(folder, plan, fingerprint, case, receipt)
         if prerequisites is not None:
             require(receipt.get("prerequisites", {}) == prerequisites, "Ticket prerequisites changed. Repeat the check.")
         validate_observation(folder, data, receipt)
@@ -422,7 +444,7 @@ def run(args, folder, plan, fingerprint, source_hashes, *, accepted=None, prereq
         binding["tickets"] = accepted
     key = checksum(encoded(binding))
     basename = f"verified-{key}"
-    if args.action == "report":
+    if args.action in ("report", "complete"):
         final, _ = read_json(file_at(folder, f"verification/{basename}.json"))
         require(all(final.get(k) == v for k, v in binding.items()),
                 "Saved review does not match the current scope and observations.")
@@ -444,7 +466,7 @@ def run(args, folder, plan, fingerprint, source_hashes, *, accepted=None, prereq
     markdown = render(identity, plan, observed, review)
     final_bytes = encoded(dict(**binding, review=review))
     report_name = f"verified-{checksum(final_bytes)}.md"
-    if args.action == "report":
+    if args.action in ("report", "complete"):
         try:
             report = file_at(folder, f"verification/{report_name}")
         except FileNotFoundError:
@@ -452,6 +474,9 @@ def run(args, folder, plan, fingerprint, source_hashes, *, accepted=None, prereq
             report = file_at(folder, f"verification/{report_name}")
         require(report.read_bytes() == markdown,
                 "The saved Markdown report differs from the verified result.")
+        if args.action == "complete":
+            print(f"Lens verified {identity['topic']} {identity['journey']} {report_name}")
+            return False
         if not quiet:
             print(markdown.decode("utf-8"))
     else:

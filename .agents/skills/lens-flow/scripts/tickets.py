@@ -8,7 +8,7 @@ from urllib.parse import urlsplit
 
 import yaml
 
-from bundle import PSTACK
+from bundle import PSTACK, SKILL
 from continuity import identity, key, stamp
 import proof
 from registration import local, private_dir, require, store, unique_fields
@@ -240,10 +240,36 @@ def dispatch(plan, rows, selected):
                 examples={k: plan["examples"][k] for k in task["cases"]})
 
 
+def assignment(folder, plan, brief, name, dependencies, *, implementer=None):
+    """A preview alone never starts work. Bind the worker and method to this exact ticket."""
+    packet = plan["delivery"]
+    path = local(folder_for(folder, packet) / f"dispatch-{name}.json")
+    expected = dict(brief=brief, ticket=name, prerequisites=dependencies, method=PSTACK,
+                    method_sha256=proof.checksum((SKILL / PSTACK).read_bytes()))
+    if implementer:
+        review = json.loads(local(folder / "decision-review.json").read_bytes())
+        require(implementer.casefold() != review["reviewer"].strip().casefold(),
+                "Use an implementer independent of the design reviewer.")
+        store(path, dict(**expected, implementer=implementer, at=stamp()))
+    message = f"Dispatch {name} to PStack with --implementer before checking this revision."
+    require(path.is_file(), message)
+    saved = json.loads(path.read_bytes(), object_pairs_hook=unique_fields)
+    require(all(saved.get(k) == v for k, v in expected.items()) and text(saved.get("implementer")), message)
+    return saved
+
+
+def check_assignment(folder, plan, fingerprint, case, receipt):
+    ticket = next(name for name, task in plan["delivery"]["tickets"].items() if case in task["cases"])
+    expected = assignment(folder, plan, fingerprint, ticket, receipt.get("prerequisites", {}))
+    require(receipt.get("pstack") == expected, "Missing or stale PStack dispatch. Repeat the ticket check.")
+    return expected["implementer"]
+
+
 def observation_set(folder, plan, fingerprint, sources, ticket, dependencies):
     seen, people = {}, set()
     for case in ticket["cases"]:
-        _, data, sha = proof.observed_case(folder, plan, case, fingerprint, sources, dependencies)
+        receipt, data, sha = proof.observed_case(folder, plan, case, fingerprint, sources, dependencies)
+        people.add(receipt["pstack"]["implementer"].casefold())
         seen[case] = sha
         people.add(data["observer"].strip().casefold())
     return seen, people
@@ -270,7 +296,8 @@ def board(folder, plan, fingerprint, sources, accept=None):
                 identity_data = dict(brief=fingerprint, ticket=name, observations=seen, dependencies=deps)
                 path = local(folder_for(folder, packet) / f"accepted-{key(identity_data)}.json")
                 if selected:
-                    require(accept.by.casefold() not in people, "Choose a reviewer independent of observation.")
+                    require(accept.by.casefold() not in people,
+                            "Choose a reviewer independent of implementation and observation.")
                     with exclusive(path.parent, "accept.lock", wait=True):
                         if not path.exists():
                             store(path, dict(inputs=identity_data, by=accept.by, result=accept.result, at=stamp()))
@@ -307,6 +334,7 @@ def register(actions, text):
             cmd.add_argument("ticket", type=text)
         if name == "dispatch":
             cmd.add_argument("ticket", type=text, nargs="?")
+            cmd.add_argument("--implementer", type=text, help="Start this PStack assignment. Omit for a preview.")
         if name == "accept-ticket":
             cmd.add_argument("--by", type=text, required=True)
             cmd.add_argument("--result", type=text, required=True)

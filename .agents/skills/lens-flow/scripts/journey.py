@@ -145,13 +145,14 @@ def stage_inputs(folder, plan, stage, previous, validate):
             lines = [line.strip() for line in bdd.splitlines()]
             require(any(lines[i:i+4] == [f"Scenario: {name}", *expected] for i in range(len(lines))),
                     f"Use the reviewed Given, When and Then in Scenario: {name}.")
-        payload.update(prototype=snapshot(folder), plan=plan)
+        payload.update(prototype=snapshot(folder, save=False), plan=plan)
     elif stage == "architecture":
         payload["architecture"] = content(folder, "architecture.md")
     elif stage == "development":
         # The independent decision review must be current before the user authorizes development.
         review = json.loads(local(folder / "decision-review.json").read_bytes())
-        require(review["inputs"] == review_key(folder, plan, previous), "Review the current design first.")
+        require(review["inputs"] == review_key(folder, plan, previous) and review.get("accepted") is True,
+                "Obtain an accepted independent review of the current design first.")
         payload["review"] = review
     return key(payload)
 
@@ -173,8 +174,24 @@ def read_approval(folder, stage, current, *, optional=False):
     return approval
 
 
+def combined_inputs(folder, plan, validate, *, create):
+    """Bind one user decision to all design materials, the ticket split and the workflow."""
+    previous = ""
+    for stage in STAGES[:-1]:
+        previous = stage_inputs(folder, plan, stage, previous, validate)
+    plan["delivery"] = tickets.prepare(folder, plan, product(folder.parent.parent), previous, create=create)
+    return key(dict(design=previous, delivery=plan["delivery"]))
+
+
 def chain(folder, plan, validate, target=None, *, create=False):
     plan.pop("delivery", None)
+    if target in (None, "development") and local(folder / "approvals/combined.json").exists():
+        current = combined_inputs(folder, plan, validate, create=False)
+        combined = read_approval(folder, "combined", current)
+        previous = key(combined)
+        if target == "development":
+            return stage_inputs(folder, plan, target, previous, validate)
+        return previous, {"combined": combined}
     previous = ""
     approvals = {}
     for stage in STAGES:
@@ -192,11 +209,20 @@ def chain(folder, plan, validate, target=None, *, create=False):
 
 
 def decide(folder, plan, args, validate):
-    current = chain(folder, plan, validate, args.stage)
+    require(not args.authorize_development or args.stage == "combined",
+            "Only a combined review can include explicit development authority.")
+    if args.stage == "combined":
+        current = combined_inputs(folder, plan, validate, create=args.action == "present")
+    else:
+        current = chain(folder, plan, validate, args.stage)
     directory = private_dir(folder, "approvals")
     pending = local(directory / "pending.json")
     if args.action == "present":
+        if args.stage in ("journey", "combined"):
+            snapshot(folder)
         data = dict(inputs=current, stage=args.stage, revision=uuid.uuid4().hex, presented=stamp())
+        if args.stage == "combined":
+            data["authorize_development"] = args.authorize_development
         store(pending, data)
         progress(folder, "presented", args.stage)
         print(data["revision"])
@@ -204,9 +230,13 @@ def decide(folder, plan, args, validate):
         data = json.loads(pending.read_bytes())
         require(data["stage"] == args.stage and data["revision"] == args.revision and data["inputs"] == current,
                 "Missing or stale proposal. Present this stage again.")
+        require(data.get("authorize_development", False) == args.authorize_development,
+                "Development authority differs from the presented scope.")
         approval = dict(data, by=args.by, reason=args.reason, approved=stamp())
         store(directory / f"{args.revision}.json", approval)
         store(directory / f"{args.stage}.json", approval)
+        if args.stage == "approach":
+            local(directory / "combined.json").unlink(missing_ok=True)
         pending.unlink()
         progress(folder, "approved", args.stage)
         print(f"Approved {args.stage} for {folder.name}.")
@@ -219,14 +249,23 @@ def ready(folder, plan, args, validate):
         # Tracker review can happen before implementation is authorized.
         if args.action != "tracker":
             current = stage_inputs(folder, plan, "development", revision, validate)
-            approval = read_approval(folder, "development", current, optional=args.action == "link-ticket")
+            combined = approvals.get("combined", {})
+            if combined.get("authorize_development") is True:
+                # Preserve the actual user record and bind its effect to the later independent review.
+                approval = dict(combined=combined["revision"], inputs=current)
+            else:
+                approval = read_approval(folder, "development", current, optional=args.action == "link-ticket")
             if approval:
                 revision = key(approval)
                 approvals["development"] = approval
         plan["delivery"]["references"] = tickets.links(folder, plan["delivery"])
+    revision_files = snapshot(folder, save=False)
+    archive = local(folder / "snapshots" / revision_files)
+    require(archive.is_dir() and snapshot(archive, save=False) == revision_files,
+            "Approved prototype snapshot missing or changed. Review the journey again.")
     plan["journey"].update(revision=revision, approvals=approvals, product=product(folder.parent.parent),
                            tracker_namespace=read_scope(folder).get("tracker_namespace"),
-                           snapshot=snapshot(folder), approach=content(folder, "approach.md"),
+                           snapshot=revision_files, approach=content(folder, "approach.md"),
                            architecture=content(folder, "architecture.md"))
     return check
 
@@ -245,7 +284,8 @@ def register(actions, text):
             action.add_argument("--recording", choices=("video", "transcript"), default="video")
             action.add_argument("--exception", type=text)
         else:
-            action.add_argument("stage", choices=STAGES)
+            action.add_argument("stage", choices=(*STAGES, "combined"))
+            action.add_argument("--authorize-development", action="store_true")
             if name == "approve":
                 action.add_argument("revision")
                 action.add_argument("--by", type=text, required=True)

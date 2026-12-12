@@ -169,7 +169,7 @@ def blocked_handoff(ctx):
 
 
 def review(ctx):
-    scoped(ctx, "review", "--by", "Independent reviewer",
+    scoped(ctx, "review", "--accepted", "--by", "Independent reviewer",
            "--result", "Both ticket outcomes follow the approved journey")
 
 
@@ -215,7 +215,7 @@ def inspect_tracker_preview(ctx):
 
 @then("PStack dispatch selects only the ready ticket")
 def inspect_dispatch(ctx):
-    task = json.loads(scoped(ctx, "dispatch"))
+    task = json.loads(scoped(ctx, "dispatch", "--implementer", "PStack worker"))
     assert task["ticket"]["id"] == "publish" and task["ticket"]["state"] == "ready", task
     assert task["stories"] == {"editor": STORIES["editor"]}, task
     assert task["examples"] == {"success": CASES["success"]}, task

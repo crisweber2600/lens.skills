@@ -152,11 +152,12 @@ class ProofCLITest(unittest.TestCase):
             (self.journey / path).write_text(content, encoding="utf-8")
         for stage in ("approach", "journey", "architecture", "development"):
             if stage == "development":
-                self.scoped("review", "--by", "Design reviewer", "--result", "Both scenarios match the draft.")
+                self.scoped("review", "--accepted", "--by", "Design reviewer", "--result", "Both scenarios match the draft.")
             revision = self.flow("present", "delivery", "register", stage).stdout.strip()
             self.flow("approve", "delivery", "register", stage, revision, "--by", "Trial user",
                       "--reason", "This stage matches the agreed CLI workflow.")
         self.scoped("handoff")
+        self.scoped("dispatch", "--implementer", "PStack worker")
 
     def descriptor(self, name):
         return {"path": name, "sha256": hashlib.sha256((self.journey / name).read_bytes()).hexdigest()}
@@ -231,6 +232,7 @@ class ProofCLITest(unittest.TestCase):
         report = self.scoped("report").stdout
         report_file, = (self.journey / "verification").glob("verified-*.md")
         self.assertTrue(report.startswith(report_file.read_text("utf-8")))
+        self.assertEqual(self.scoped("complete").stdout.strip(), f"Lens verified delivery register {report_file.name}")
         for expected in ("# Verified journey", CASES["success"]["then"], STALE,
                          success["run"], boundary["run"], "Proof reviewer", "[Approved prototype]"):
             self.assertIn(expected, report)
@@ -239,6 +241,7 @@ class ProofCLITest(unittest.TestCase):
         original_capture = capture.read_bytes()
         capture.write_bytes(original_capture + b"Revised after verification.\n")
         self.assertIn("Evidence bytes changed", self.scoped("report", status=1).stderr)
+        self.scoped("complete", status=1)
         self.assertFalse(json.loads(self.scoped("board").stdout)["verified"])
         capture.write_bytes(original_capture)
 

@@ -13,6 +13,7 @@ from unittest.mock import patch
 SCRIPTS = Path(__file__).resolve().parents[1] / ".agents/skills/lens-flow/scripts"
 sys.path.insert(0, str(SCRIPTS))
 import lens_hooks
+import lens_stop
 from registration import locked
 
 
@@ -126,6 +127,71 @@ class LensHooksTest(unittest.TestCase):
         for value in (None, [], {"data": [None]}):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 lens_hooks.merge(existing(value))
+
+    def test_upgrade_preserves_trusted_handler_definitions(self):
+        original = {event: [{"hooks": [lens_hooks.handler(event)]}] for event in lens_hooks.CONTEXT}
+        original["Stop"] = [{"hooks": [{"type": "command", "command": "echo existing"}]}]
+        self.hooks.parent.mkdir()
+        self.hooks.write_bytes(json.dumps({"hooks": original}).encode())
+        self.install()
+        hooks = json.loads(self.hooks.read_bytes())["hooks"]
+        for event in lens_hooks.CONTEXT:
+            self.assertEqual(hooks[event], original[event])
+        self.assertEqual(hooks["Stop"][0], original["Stop"][0])
+        self.assertEqual(hooks["Stop"][1]["hooks"], [lens_hooks.handler("Stop")])
+
+    def test_stop_retries_a_broken_uv_launcher_but_never_a_denied_closeout(self):
+        flow = self.home / Path(lens_hooks.SKILL).parent / "scripts/flow.py"
+        flow.parent.mkdir(parents=True, exist_ok=True)
+        flow.touch()
+        broken = subprocess.CompletedProcess([], 2, "", "error: Failed to spawn: python")
+        passed = subprocess.CompletedProcess([], 0, "verified output", "")
+        refused = subprocess.CompletedProcess([], 2, "", "Proof has changed.")
+        interpreters = {"uv": "uv", "python": "venv/python.exe"}
+        with patch.object(lens_stop.sys, "platform", "win32"), \
+                patch.object(lens_stop.shutil, "which", side_effect=interpreters.get), patch.object(
+            lens_stop.subprocess, "run", side_effect=[broken, passed, refused]
+        ) as run:
+            deadline = lens_stop.monotonic() + 25
+            self.assertEqual(lens_stop.revalidate(self.home, "a", "b", deadline), passed.stdout)
+            self.assertEqual(run.call_args.args[0], ["venv/python.exe", "-E", "-B", str(flow),
+                                                     "complete", "a", "--journey", "b"])
+            self.assertEqual(lens_stop.revalidate(self.home, "a", "b", deadline), "")
+            self.assertEqual(run.call_count, 3)
+
+    def stop_payload(self, message):
+        return {"hook_event_name": "Stop", "cwd": str(self.home), "last_assistant_message": message}
+
+    def scope(self, topic, journey):
+        folder = self.home / ".lens" / topic / "journeys" / journey
+        folder.mkdir(parents=True)
+        (folder / "scope.json").write_text("{}", "utf-8")
+
+    def test_no_brief_required_to_challenge_claim(self):
+        event = self.stop_payload("Completed AB#123.")
+        self.assertEqual(lens_stop.check(self.home, event), {})
+        self.scope("topic-a", "run-a")
+        self.assertEqual(lens_stop.check(self.home, event)["decision"], "block")
+        event["cwd"] = str(self.root)
+        self.assertEqual(lens_stop.check(self.home, event), {})
+
+    def test_completion_must_match_current_proof_and_named_scope(self):
+        self.scope("topic-a", "run-a")
+        token = f"Lens verified topic-a run-a verified-{'1' * 64}.md"
+        event = self.stop_payload(f"Implementation complete.\n\n{token}")
+        with patch.object(lens_stop, "revalidate", return_value=f"Other output\n{token}\n") as validate:
+            self.assertEqual(lens_stop.check(self.home, event), {})
+            self.assertEqual(validate.call_args.args[:3], (self.home, "topic-a", "run-a"))
+            self.scope("topic-b", "run-b")
+            self.assertEqual(lens_stop.check(self.home, event)["decision"], "block")
+            event["last_assistant_message"] = f"Implementation complete for `.lens/topic-a/journeys/run-a`.\n\n{token}"
+            self.assertEqual(lens_stop.check(self.home, event), {})
+            event["last_assistant_message"] = f"Implementation complete for `.lens/topic-b/journeys/run-b`.\n\n{token}"
+            self.assertEqual(lens_stop.check(self.home, event)["decision"], "block")
+            self.assertEqual(validate.call_count, 3)
+        event["last_assistant_message"] = f"Implementation complete for `.lens/topic-a/journeys/run-a`.\n\n{token}"
+        with patch.object(lens_stop, "revalidate", return_value=token.replace("1", "2")):
+            self.assertEqual(lens_stop.check(self.home, event)["decision"], "block")
 
     def test_shared_file_is_never_modified(self):
         other = self.root / "outside"
