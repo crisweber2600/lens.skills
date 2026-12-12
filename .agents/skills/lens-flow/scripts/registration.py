@@ -7,6 +7,7 @@ import re
 import stat
 import subprocess
 import tempfile
+import time
 import uuid
 from contextlib import contextmanager, suppress
 from pathlib import Path
@@ -46,6 +47,19 @@ def local(path):
     return path
 
 
+def replace_private(temporary, path):
+    """Tolerate a briefly busy Windows file without removing the previous version."""
+    for delay in (0.01, 0.03, 0.09, 0.27, None):
+        local(path)
+        try:
+            os.replace(temporary, path)
+            return
+        except PermissionError as error:
+            if delay is None or getattr(error, "winerror", None) not in (5, 32, 33):
+                raise
+            time.sleep(delay)
+
+
 def store(path, data):
     local(path)
     handle, name = tempfile.mkstemp(dir=path.parent)
@@ -55,7 +69,7 @@ def store(path, data):
             stream.write(encode(data))
             stream.flush()
             os.fsync(stream.fileno())
-        os.replace(temporary, path)
+        replace_private(temporary, path)
     finally:
         temporary.unlink(missing_ok=True)
 

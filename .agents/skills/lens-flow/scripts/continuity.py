@@ -10,7 +10,7 @@ from pathlib import Path
 
 import yaml
 
-from registration import encode, local, private_dir, require, store
+from registration import encode, local, private_dir, replace_private, require, store
 
 
 def write_text(path, text):
@@ -21,7 +21,7 @@ def write_text(path, text):
         stream.flush()
         os.fsync(stream.fileno())
     try:
-        os.replace(temp, path)
+        replace_private(temp, path)
     finally:
         temp.unlink(missing_ok=True)
 

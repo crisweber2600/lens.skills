@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 
 SCRIPTS = Path(__file__).resolve().parents[1] / ".agents/skills/lens-flow/scripts"
@@ -37,6 +38,31 @@ runpy.run_path(sys.argv[0], run_name='__main__')
 
 
 class RegistrationTest(unittest.TestCase):
+    def test_busy_private_draft_retries_without_deleting_previous_contents(self):
+        sys.path.insert(0, str(SCRIPTS))
+        try:
+            from registration import store
+        finally:
+            sys.path.pop(0)
+        target = self.root / "draft.json"
+        store(target, {"revision": 1})
+        replace = os.replace
+        calls = []
+
+        def busy(source, path):
+            self.assertEqual(json.loads(path.read_bytes()), {"revision": 1})
+            calls.append(path)
+            if len(calls) == 1:
+                error = PermissionError()
+                error.winerror = 5
+                raise error
+            return replace(source, path)
+
+        with patch("registration.os.replace", busy):
+            store(target, {"revision": 2})
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(json.loads(target.read_bytes()), {"revision": 2})
+
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
