@@ -44,7 +44,7 @@ def for_session(home, product):
     return key
 
 
-def once(home, product=None):
+def once(home, product=None, *, documents=None):
     import wiki
     require(local(home / "lens-repositories.json").is_file(), "Run Setup Lens in this Home Repo first.")
     state = private_dir(private_dir(home, ".lens"), ".refresh")
@@ -52,7 +52,7 @@ def once(home, product=None):
     with exclusive(state):
         # Pending items are scoped to the product, never copied from a topic.
         selected = product_id(home, product) if product else None
-        result = wiki.refresh(home, product=selected)
+        result = wiki.refresh(home, product=selected, documents=documents)
         pending = local(state / "pending.json")
         old = json.loads(pending.read_bytes()) if pending.exists() else {}
         new = dict(old) if selected else {}
@@ -70,11 +70,21 @@ def once(home, product=None):
         return result
 
 
-def after_setup(home):
+def after_setup(home, response, *, documents=None):
     try:
-        return once(home)["warnings"]
+        outcome = once(home, documents=documents)
+        warnings = outcome["warnings"]
+        response["wiki"] = {"index": "wiki/README.md", "pending": outcome.get("documentation", []),
+                            "apphosts": outcome.get("apphosts", {}),
+                            "status": "incomplete" if warnings else "indexed"}
     except (ImportError, OSError, ValueError, KeyError, TypeError, RuntimeError) as error:
-        return [f"Registration saved. Wiki refresh remains open. {error}"]
+        if documents is not None:
+            raise
+        response["wiki"] = {"status": "incomplete"}
+        warnings = [f"Save completed. Wiki refresh remains open. {error}"]
+    if warnings:
+        response["warnings"] = warnings
+    return response
 
 
 def session_refresh(home, folder, product=None):

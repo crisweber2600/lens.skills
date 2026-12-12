@@ -16,6 +16,9 @@ Feature: A copied Lens skill keeps methods and sessions local
       | methods/pstack/poteto-mode/METHOD.md        |
       | methods/pocock/setup-matt-pocock-skills/METHOD.md |
       | methods/pstack/setup-pstack/METHOD.md      |
+      | methods/bmad/document-repositories/METHOD.md |
+      | methods/pocock/writing-for-agents/METHOD.md  |
+      | methods/pstack/technical-writing/METHOD.md  |
 
   Scenario: The inventory must include the grilling method even when the file is present
     When I remove only the grilling entry from the bundled file list

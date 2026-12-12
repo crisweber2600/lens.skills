@@ -1,6 +1,6 @@
 ---
 name: setup-lens
-description: "Set up a Lens Home Repo, register repositories and review project-local tracker, triage, documentation and PStack settings."
+description: "Set up a Lens Home Repo or add repositories. Build the wiki with BMad, Matt Pocock and PStack. Configure trackers and offer Home Repo Aspire AppHosts for services."
 ---
 
 # Setup Lens
@@ -15,7 +15,7 @@ The remaining commands below replace `scan ...`. Use a separate lowercase topic 
 
 ## Register repositories
 
-If the user only wants to configure the workflow, skip to [project workflow](#configure-the-project-workflow). For full setup, continue there immediately after registration. Keep the setup draft in its own topic, separate from delivery plans.
+If the user only wants to configure the workflow, skip to [project workflow](#configure-the-project-workflow). For full setup, complete the wiki pass after registration, then check workflow settings. Keep the setup draft in its own topic, separate from delivery plans.
 
 1. Use the user's supplied folders, local checkouts or Git URLs. When product scope is unknown, ask whether the Home Repo covers one product or several, and use that answer to review the groups before presenting them. For a continuation use `show` first and retain the existing draft. Use `empty` to begin without repositories.
 2. For a single folder use `scan FOLDER`. To combine folders, named local checkouts and URLs, use `sources -` with a JSON object on standard input. Its optional arrays are `folders` (scan roots), `paths` (checkouts) and `remotes` (objects with `url` and `destination`). Use absolute paths. Supply known checkout paths or scan roots to find matching checkouts. For an unmatched URL, propose a new checkout directory with an existing parent. Use HTTPS or SSH without embedded secrets. Use SSH authentication or accessible HTTPS URLs. If a URL contains a secret, ask for the safe repository URL and keep the original out of tool calls and notes.
@@ -29,7 +29,15 @@ If two checkouts match, keep them as alternatives until the user chooses a path.
 
 The shared file is `lens-repositories.json`. Each user's checkout bindings and topic drafts stay private under `.lens/`. Setup is additive. Leaving an item out never deletes an existing registration. Existing source checkouts stay untouched. A failed clone cannot become a registration. If setup stops after successfully cloning a checkout, keep its files in place and reuse them only when verified against the approved setup or a fresh proposal.
 
-After registration, use setup's wiki refresh to identify existing guidance, conventions, skills and documentation worth sharing. Present any migration as a separate proposal with its source, target and reason for sharing. Ask before moving or copying source material, and keep refreshing and setup independent of that approval.
+## Document the Home Repo
+
+Do this automatically after the first registration and every later addition, product link or resumed save. Do not stop at the map confirmation. `approve`, `resume` and `verify` build or repair the local index. Open `wiki/README.md` and the affected pages. Use the newest `wiki.pending` and warnings from `verify`. For an empty Home Repo verify its empty index. Registration stands even if documentation needs repair.
+
+For every readable pending scope, complete the [source review](../lens-flow/references/wiki.md#document-new-and-changed-repositories) in this conversation. Apply [BMad repository documentation](../lens-flow/methods/bmad/document-repositories/METHOD.md), [Matt Pocock's writing for agents](../lens-flow/methods/pocock/writing-for-agents/METHOD.md) and [PStack technical writing](../lens-flow/methods/pstack/technical-writing/METHOD.md) together. Use the bundled supporting methods they link to. Supply the cited records through `document -` yourself. Reopen the resulting pages and confirm the pending list clears for the reviewed revisions. Keep unavailable evidence open. Resolve uncertainty from code first. Surface material conflicts with a recommendation.
+
+Review `wiki.apphosts` on every pass. When services should run together, use the [AppHost guide](../lens-flow/references/apphosts.md) to propose a Home Repo AppHost or an update to the product's existing one. Check which service calls which before proposing any discovery reference. For other stacks, check their actual startup conventions and propose a compatible Home Repo host when helpful. Skip orchestration for skills, documentation and other projects without a runtime. Never launch services during registration.
+
+Identify existing guidance, conventions, skills, docs and AppHosts worth sharing. Present any migration separately with its source, target and reason. Keep originals in place and ask before moving or copying source material. Keep setup and wiki maintenance independent of that approval. Give the user a short outcome with the wiki link, unresolved gaps and only choices that need a decision.
 
 ## Configure the project workflow
 

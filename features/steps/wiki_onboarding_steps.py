@@ -1,0 +1,202 @@
+import json
+import subprocess
+import sys
+
+from behave import then, when
+
+
+SCRIPT = ".agents/skills/lens-flow/scripts/setup_lens.py"
+FIXTURE = {
+    "README.md": "# Dispatch\n\nPrint a delivery manifest from a shipment record.\n",
+    "src/manifest.py": "def manifest(shipment):\n    return shipment['reference']\n",
+    "tests/test_manifest.py": "from src.manifest import manifest\n\n"
+    "def test_manifest():\n    assert manifest({'reference': 'BOX-7'}) == 'BOX-7'\n",
+    "GLOSSARY.md": "# Glossary\n\nShipment reference means the depot tracking identifier.\n",
+    "docs/adr/001-tracking.md": "# Keep depot tracking identifiers\n\nUse the depot reference on manifests.\n",
+}
+TECHNICAL_REVIEW = {
+    "purpose": {"text": "The manifest presents the shipment reference.", "paths": ["README.md"]},
+    "architecture": {"text": "The manifest entry point reads the reference from the shipment.",
+                     "paths": ["src/manifest.py"]},
+    "verification": {"text": "A regression test checks that the manifest returns the reference.",
+                     "paths": ["tests/test_manifest.py"]},
+}
+PRODUCT_REVIEW = {
+    "usage": {"text": "Dispatch prints a manifest for each shipment.", "paths": ["README.md"]},
+    "domain": {"text": "A shipment reference is a depot tracking identifier.", "paths": ["GLOSSARY.md"]},
+    "decisions": {"text": "The manifest uses the depot tracking identifier.",
+                  "paths": ["docs/adr/001-tracking.md"]},
+}
+
+
+def command(ctx, cwd, args, *, data=None):
+    _, user, _ = ctx.setup_scope
+    env = dict(ctx.setup_env, HOME=str(user), USERPROFILE=str(user), CODEX_HOME=str(user / ".codex"))
+    return subprocess.run(args, cwd=cwd, env=env, capture_output=True, encoding="utf-8",
+                          input=None if data is None else json.dumps(data), timeout=30)
+
+
+def setup(ctx, *args, data=None, rejection=None):
+    home, _, topic = ctx.setup_scope
+    result = command(ctx, home, [sys.executable, "-B", SCRIPT, "--topic", topic, *args], data=data)
+    if rejection:
+        assert result.returncode != 0 and rejection in result.stderr, result
+        return
+    assert result.returncode == 0, result
+    return json.loads(result.stdout)
+
+
+def git(ctx, repo, *args):
+    result = command(ctx, repo, ["git", *args])
+    assert result.returncode == 0, result
+    return result.stdout.strip()
+
+
+def commit(ctx, repo, message):
+    git(ctx, repo, "add", ".")
+    git(ctx, repo, "-c", "user.name=Wiki Fixture", "-c", "user.email=fixture@example.invalid",
+        "commit", "--quiet", "-m", message)
+    return git(ctx, repo, "rev-parse", "refs/heads/main")
+
+
+def register(ctx, product):
+    home, _, _ = ctx.setup_scope
+    repo = ctx.setup_root / product / f"{product.lower()}-application"
+    repo.mkdir(parents=True)
+    git(ctx, repo, "init", "--quiet", "--initial-branch=main")
+    for relative, text in FIXTURE.items():
+        path = repo / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text.replace("Dispatch", product), encoding="utf-8")
+    previous = commit(ctx, repo, "Add application and documentation")
+    with (repo / "README.md").open("a", encoding="utf-8") as stream:
+        stream.write("\nDesigned for depot coordinators.\n")
+    revision = commit(ctx, repo, "Record the intended audience")
+    (repo / "uncommitted.md").write_text("Working tree only.", encoding="utf-8")
+    draft = setup(ctx, "sources", "-", data={"paths": [str(repo)]})
+    assert len(draft["selection"]) == 1, draft
+    candidate = next(iter(draft["selection"]))
+    selected = setup(ctx, "select", draft["revision"], "-", data={candidate: [product]})
+    ctx.wiki_approval = setup(ctx, "approve", selected["revision"])
+    assert ctx.wiki_approval["status"] == "saved", ctx.wiki_approval
+    mapping = json.loads((home / "lens-repositories.json").read_bytes())
+    product_id = next(key for key, name in mapping["products"].items() if name == product)
+    repository_id = next(row["id"] for row in mapping["repositories"] if row["name"] == repo.name)
+    return repository_id, product_id, revision, previous
+
+
+def wiki(ctx):
+    return ctx.setup_scope[0] / "wiki"
+
+
+def verify_pending(ctx, expected, *, approval=False):
+    results = (ctx.wiki_approval, setup(ctx, "verify")) if approval else (setup(ctx, "verify"),)
+    for result in results:
+        pending = result["wiki"]["pending"]
+        assert sorted(pending, key=lambda item: (item["repository"], item["product"] or "")) == expected, pending
+
+
+def pending_for(checkout):
+    repository, product, revision, _ = checkout
+    return [dict(repository=repository, revision=revision, product=key) for key in (None, product)]
+
+
+def submit(ctx, sections, *, revision=None, product=False, rejection=None):
+    repository, product_id, current, _ = ctx.wiki_first
+    review = {"repository": repository, "revision": revision or current, "sections": sections}
+    if product:
+        review["product"] = product_id
+    setup(ctx, "document", "-", data=review, rejection=rejection)
+
+
+@when("I approve an empty Home Repo from the installed setup command")
+def empty_home(ctx):
+    draft = setup(ctx, "empty")
+    ctx.wiki_approval = setup(ctx, "approve", draft["revision"])
+
+
+@then("setup verifies the wiki landing page with no reviews pending")
+def empty_wiki(ctx):
+    assert (wiki(ctx) / "README.md").read_text("utf-8").strip()
+    verify_pending(ctx, [], approval=True)
+
+
+@when('I register a documented checkout for product "{product}"')
+def first_registration(ctx, product):
+    ctx.wiki_first = register(ctx, product)
+    repository, product, _, _ = ctx.wiki_first
+    ctx.wiki_repo_page = wiki(ctx) / "repositories" / f"{repository}.md"
+    ctx.wiki_product_page = wiki(ctx) / "products" / f"{product}.md"
+
+
+@then("setup writes the repository and product pages with reviews pending")
+def pages_pending(ctx):
+    verify_pending(ctx, pending_for(ctx.wiki_first), approval=True)
+    ctx.wiki_initial_pages = {path: path.read_bytes()
+                              for path in (ctx.wiki_repo_page, ctx.wiki_product_page)}
+    repository_page = ctx.wiki_initial_pages[ctx.wiki_repo_page].decode("utf-8")
+    for evidence in (ctx.wiki_first[2], "GLOSSARY.md", "docs/adr/001-tracking.md", "tests/test_manifest.py"):
+        assert evidence in repository_page, repository_page
+    for section in (*TECHNICAL_REVIEW.values(), *PRODUCT_REVIEW.values()):
+        assert all(section["text"].encode("utf-8") not in page for page in ctx.wiki_initial_pages.values())
+
+
+@when("I submit a review for an earlier main revision")
+def stale_review(ctx):
+    submit(ctx, TECHNICAL_REVIEW, revision=ctx.wiki_first[3], rejection="documentation revision changed")
+
+
+@when("I submit a current review citing a file only in the working tree")
+def untracked_citation(ctx):
+    sections = {**TECHNICAL_REVIEW, "verification": {"text": "Untracked claims.", "paths": ["uncommitted.md"]}}
+    submit(ctx, sections, rejection="Cite regular tracked paths")
+
+
+@then("the wiki pages and review queue are unchanged")
+def same_pages_and_queue(ctx):
+    for path, original in ctx.wiki_initial_pages.items():
+        assert path.read_bytes() == original, path
+    verify_pending(ctx, pending_for(ctx.wiki_first))
+
+
+@when("I submit the current technical and product reviews with tracked citations")
+def document(ctx):
+    submit(ctx, TECHNICAL_REVIEW)
+    verify_pending(ctx, pending_for(ctx.wiki_first)[1:])
+    submit(ctx, PRODUCT_REVIEW, product=True)
+
+
+def reviewed_content(ctx):
+    for path, sections in ((ctx.wiki_repo_page, TECHNICAL_REVIEW), (ctx.wiki_product_page, PRODUCT_REVIEW)):
+        page = path.read_text("utf-8")
+        for section in sections.values():
+            assert section["text"] in page, page
+            for citation in section["paths"]:
+                assert citation in page, page
+
+
+@then("the verified wiki contains the reviewed technical and product documentation")
+def verified_content(ctx):
+    verify_pending(ctx, [])
+    reviewed_content(ctx)
+
+
+@when('I add a second documented checkout for product "{product}"')
+def second_registration(ctx, product):
+    ctx.wiki_second = register(ctx, product)
+
+
+@then("setup queues only the added checkout and its product for review")
+def second_pending(ctx):
+    verify_pending(ctx, pending_for(ctx.wiki_second), approval=True)
+    repository, product, revision, _ = ctx.wiki_second
+    new_repo = (wiki(ctx) / "repositories" / f"{repository}.md").read_text("utf-8")
+    new_product = (wiki(ctx) / "products" / f"{product}.md").read_text("utf-8")
+    assert revision in new_repo
+    for section in (*TECHNICAL_REVIEW.values(), *PRODUCT_REVIEW.values()):
+        assert all(section["text"] not in page for page in (new_repo, new_product))
+
+
+@then("the reviewed documentation remains in its original pages")
+def retained_content(ctx):
+    reviewed_content(ctx)

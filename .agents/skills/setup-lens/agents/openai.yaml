@@ -1,4 +1,4 @@
 interface:
   display_name: "Setup Lens"
-  short_description: "Set up repositories, issue tracking and PStack"
-  default_prompt: "Use $setup-lens to set up my Home Repo, review repository groups, then configure Matt Pocock's methods and PStack for my projects."
+  short_description: "Set up a Home Repo, wiki, trackers and service discovery"
+  default_prompt: "Use $setup-lens to review my repository groups, document the registered code, check whether Aspire can connect its services, and configure Matt Pocock's methods and PStack."

@@ -7,8 +7,10 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+import apphosts
 from inventory import _folder
-from registration import digest, encode, local, read_map, unique_fields
+from registration import digest, encode, local, read_map, require, unique_fields
+import wiki_documents as documentation
 from wiki_evidence import KEY, evidence, resolve_release, string, valid_event
 from wiki_git import Checkout, discover_checkout, source_groups
 
@@ -210,21 +212,26 @@ def _source_paths(lines, heading, paths):
             lines.append(f"- {len(paths) - 40} additional paths are in the Git tree.")
 
 
-def _repository_page(repo, checkout):
+def _repository_page(repo, checkout, review, discovery):
     directories, extensions, entrypoints, architecture, migrations = source_groups(checkout.paths)
     lines = [
         f"# {_plain(repo['name'])}", "",
         f"Local main at {_code(checkout.main)} contains {len(checkout.paths)} discoverable tracked files.", "",
         "Source paths below are relative to this repository at that revision. Open them in the checkout or "
         "inspect them with `git show <revision>:<path>`.", "",
-        "## Source layout", "",
     ]
+    documentation.render(lines, review, False, _plain, _code)
+    lines.extend(("", "## Source layout", ""))
     lines.extend(f"- {_code(path)} · {count} files" for path, count in directories.most_common(30))
     if extensions:
         lines.extend(("", "## File types", ""))
         lines.extend(f"- {_code(ext)} · {count} files" for ext, count in extensions.most_common(20))
     _source_paths(lines, "Potential entry points", entrypoints)
     _source_paths(lines, "Architecture documents and build manifests", architecture)
+    for heading, paths in documentation.catalog(checkout.paths).items():
+        _source_paths(lines, heading, paths)
+    for kind, heading in (("services", "Service project candidates"), ("existing", "Existing Aspire AppHosts")):
+        _source_paths(lines, heading, [item["path"] for item in discovery[kind] if item["repository"] == repo["id"]])
     _source_paths(lines, "Instructions and skills to review for sharing", migrations)
     lines.extend(("", "## Work in progress", ""))
     lines.extend(f"- {_code(ref)} at {_code(revision)} is outside local main."
@@ -317,7 +324,47 @@ def _feature(lines, key, rows, checkout, ledger, finding):
             finding("discrepancy", message)
 
 
-def refresh(home: Path, *, product: str | None = None) -> dict:
+def _service_map(home, product, members, discovery, lines, finding, warn):
+    services = {(row["repository"], row["path"]) for row in discovery["services"]
+                if row["repository"] in members}
+    existing = [row for row in discovery["existing"] if row["repository"] in members]
+    try:
+        hosts = apphosts.managed(home, product)
+    except (OSError, ValueError, TypeError, KeyError, RuntimeError):
+        warn("Cannot validate the Home Repo AppHost configuration. Preserve it and review the files in aspire/.")
+        hosts = []
+    if not (existing or hosts or services):
+        return
+    lines.extend(("", "## Service discovery", ""))
+    for item in existing:
+        name, path = members[item["repository"]]["name"], item["path"]
+        lines.append(f"- Existing source AppHost · {_plain(name)} · {_code(path)}")
+        finding("migration", f"Review {name} path {path} for Home Repo orchestration. Keep the existing host intact.")
+    configured = set()
+    for host in hosts:
+        name = host["name"]
+        lines.extend(("", f"### [Home Repo AppHost · {name}](../../aspire/{name}/AppHost.csproj)", "",
+                      "Configured references describe the intended wiring. Verify runtime resolution separately.", ""))
+        for resource, service in sorted(host["services"].items()):
+            repo, path = service["repository"], service["path"]
+            configured.add((repo, path))
+            status = ""
+            if (repo, path) not in services:
+                status = " · Project unavailable on current local main"
+                finding("discrepancy", f"Recheck Aspire resource {resource} in {name} against {path}.")
+            lines.append(f"- {_code(resource)} · {_plain(members[repo]['name'])} · {_code(path)}{status}")
+        edges = [(a, b) for a, refs in sorted(host["references"].items()) for b in sorted(refs)]
+        if edges:
+            nodes = {n: f"s{i}" for i, n in enumerate(sorted(host["services"]))}
+            lines.extend(("", "References point from the caller to its dependency.", "", "```mermaid", "flowchart LR"))
+            lines.extend(f'    {nodes[a]}["{a}"] --> {nodes[b]}["{b}"]' for a, b in edges)
+            lines.append("```")
+    if services - configured:
+        lines.extend(("", "### Service projects to review", ""))
+        lines.extend(f"- {_plain(members[repo]['name'])} · {_code(path)}" for repo, path in sorted(services - configured))
+
+
+def refresh(home: Path, *, product: str | None = None, documents=None) -> dict:
     """Refresh the shared wiki once. Callers serialize refresh writers for a Home Repo."""
     home = _folder(home)
     _, registration = read_map(home / "lens-repositories.json")
@@ -365,6 +412,23 @@ def refresh(home: Path, *, product: str | None = None) -> dict:
         input_data = {"deployments": None}
 
     checkouts = _checkouts(repositories, _bindings(home, warn) if repositories else {}, warn)
+    if documents is not None:
+        require(isinstance(documents, list) and documents, "Provide one or more source reviews.")
+        drafts = {}
+        for record in documents:
+            relative = documentation.validate(record, repositories, checkouts)
+            require(relative not in drafts, "Only submit one review for each scope.")
+            payload = encode(record)
+            previous = _read(home / relative)
+            require(previous is None or _json(previous) == record,
+                    f"Preserved existing {relative}. Review corrections in the source file.")
+            drafts[relative] = payload if previous is None else None
+        for relative, payload in drafts.items():
+            if payload is not None:
+                _write(home, relative, payload, changed, warn, ledger=True)
+                require(relative in changed, f"Could not save {relative}. Inspect the existing files.")
+    reviews, pending = documentation.collect(home, repositories, checkouts, selected, _read, _json, warn)
+    discovery = apphosts.discover(checkouts)
     product_pages = {}
     for key in selected:
         label = products[key]
@@ -390,6 +454,7 @@ def refresh(home: Path, *, product: str | None = None) -> dict:
 
         if not members:
             lines.extend(("", "No repositories are registered for this product."))
+        _service_map(home, key, members, discovery, lines, finding, warn)
         for identifier, repo in sorted(members.items()):
             checkout = checkouts.get(identifier)
             lines.extend(("", f"## {_plain(repo['name'])}", ""))
@@ -399,6 +464,7 @@ def refresh(home: Path, *, product: str | None = None) -> dict:
                 lines.append("Local main is unavailable for discovery.")
                 finding("discrepancy", f"Check the local main and binding for {repo['name']}.")
             else:
+                documentation.render(lines, reviews.get((identifier, key)), True, _plain, _code)
                 *_, migrations = source_groups(checkout.paths)
                 for path in migrations:
                     finding("migration", f"Review {repo['name']} path {path} at {checkout.main} for sharing. Leave it in place until a migration is approved.")
@@ -420,12 +486,15 @@ def refresh(home: Path, *, product: str | None = None) -> dict:
         if "wiki/approved-intent.json" not in changed:
             return {"changed": changed, "findings": findings, "warnings": warnings}
     for identifier, checkout in sorted(checkouts.items()):
-        page = _repository_page(repositories[identifier], checkout)
+        page = _repository_page(repositories[identifier], checkout, reviews.get((identifier, None)), discovery)
         _write(home, f"wiki/repositories/{identifier}.md", page, changed, warn)
     for identifier, page in sorted(product_pages.items()):
         _write(home, f"wiki/products/{identifier}.md", page, changed, warn)
     if product is None:
-        lines = ["# Lens Home Repo wiki", "", "## Products", ""]
+        lines = ["# Lens Home Repo wiki", "",
+                 "Open a product for its rules, services and delivery state. Open a repository for the code paths, "
+                 "decisions and checks behind it. Source review and runtime verification are tracked separately.",
+                 "", "## Products", ""]
         lines.extend(f"- [{_plain(name)}](products/{key}.md)" for key, name in sorted(products.items()))
         if not products:
             lines.append("No products are registered.")
@@ -433,13 +502,17 @@ def refresh(home: Path, *, product: str | None = None) -> dict:
         for key, repo in sorted(repositories.items()):
             name = _plain(repo["name"])
             if key in checkouts or _readable_page(wiki, key):
-                lines.append(f"- [{name}](repositories/{key}.md)")
+                review = reviews.get((key, None))
+                detail = _plain(review["sections"]["purpose"]["text"]) if review else (
+                    "Source review pending" if key in checkouts else "Local main unavailable")
+                lines.append(f"- [{name}](repositories/{key}.md) · {detail}")
             else:
                 lines.append(f"- {name} · Local main unavailable")
         if not repositories:
             lines.append("No repositories are registered.")
         _write(home, "wiki/README.md", _markdown(*lines), changed, warn)
-    return {"changed": changed, "findings": findings, "warnings": warnings}
+    return {"changed": changed, "findings": findings, "warnings": warnings,
+            "documentation": pending, "apphosts": discovery}
 
 
 def _readable_page(wiki, identifier):

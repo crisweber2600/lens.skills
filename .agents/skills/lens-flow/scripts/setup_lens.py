@@ -10,6 +10,7 @@ sys.dont_write_bytecode = True
 from bundle import check_setup_install
 from inventory import discover
 from registration import Registration, locked, require, unique_fields
+from refresh import after_setup
 from remotes import collect_sources, git_url
 from workflow_settings import setup_workflow
 
@@ -107,6 +108,29 @@ def run(args):
     home = Path.cwd().resolve()
     with locked(home, args.topic):
         manager = Registration(home, args.topic)
+        if args.action == "document":
+            records = read_json(args.records)
+            require(isinstance(records, (dict, list)), "Provide cited reviews as a JSON object or array.")
+            return after_setup(home, {"status": "recorded"}, documents=records if isinstance(records, list) else [records])
+        if args.action.startswith("apphost-"):
+            from apphosts import run_apphosts
+            from wiki import _bindings, _checkouts
+
+            warnings = []
+            _, mapping = manager.base()
+            members = {item["id"]: item for item in mapping["repositories"]}
+            checkouts = _checkouts(members, _bindings(home, warnings.append), warnings.append)
+            if args.action == "apphost-env":
+                from apphosts import environment_for
+
+                return environment_for(home, args.name, checkouts)
+            settings = read_json(args.settings) if args.action == "apphost-propose" else None
+            result = run_apphosts(manager, args.action, checkouts, settings, getattr(args, "revision", None))
+            if args.action == "apphost-approve":
+                return after_setup(home, result)
+            if warnings:
+                result["warnings"] = warnings
+            return result
         if args.action.startswith("workflow-"):
             settings = read_json(args.settings) if args.action == "workflow-propose" else None
             return setup_workflow(manager, args.action, settings, getattr(args, "revision", None))
@@ -151,12 +175,8 @@ def run(args):
                 require(draft["status"] == "saved", "No completed approval. Check the current draft.")
                 manager.verify(draft)
         result = response(draft)
-    if args.action in ("approve", "resume") and draft["status"] == "saved":
-        from refresh import after_setup
-
-        warnings = after_setup(home)
-        if warnings:
-            result["warnings"] = warnings
+    if args.action in ("approve", "resume", "verify") and draft["status"] == "saved":
+        return after_setup(home, result)
     return result
 
 
@@ -166,6 +186,11 @@ def main():
     actions = parser.add_subparsers(dest="action", required=True)
     actions.add_parser("scan").add_argument("folder")
     actions.add_parser("sources").add_argument("sources", help="JSON object, or - for standard input")
+    actions.add_parser("document").add_argument("records", help="Cited source review(s), or - for standard input")
+    actions.add_parser("apphost-candidates")
+    actions.add_parser("apphost-env").add_argument("name")
+    actions.add_parser("apphost-propose").add_argument("settings", help="AppHost JSON, or - for standard input")
+    actions.add_parser("apphost-approve").add_argument("revision")
     for command in ("workflow-show", "workflow-verify", "workflow-resume"):
         actions.add_parser(command)
     actions.add_parser("workflow-propose").add_argument("settings", help="JSON object, or - for standard input")

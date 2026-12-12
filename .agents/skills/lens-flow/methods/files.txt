@@ -12,6 +12,7 @@ methods/bmad/brainstorming/references/resume.md
 methods/bmad/brainstorming/scripts/brain.py
 methods/bmad/brainstorming/scripts/frontmatter.py
 methods/bmad/brainstorming/scripts/ideas.py
+methods/bmad/document-repositories/METHOD.md
 methods/bmad/LICENSE
 methods/bmad/review/lens-adversarial.md
 methods/bmad/TRADEMARK.md
@@ -29,6 +30,7 @@ methods/pocock/setup-matt-pocock-skills/METHOD.md
 methods/pocock/to-spec/METHOD.md
 methods/pocock/to-tickets/METHOD.md
 methods/pocock/wayfinder/METHOD.md
+methods/pocock/writing-for-agents/METHOD.md
 methods/pstack/architect/METHOD.md
 methods/pstack/create-verification-skill/METHOD.md
 methods/pstack/create-verification-skill/references/feature-map/feature-template.md
@@ -45,7 +47,9 @@ methods/pstack/poteto-mode/references/licenses/NOTICE.md
 methods/pstack/PROVENANCE.md
 methods/pstack/setup-pstack/METHOD.md
 methods/pstack/tdd/METHOD.md
+methods/pstack/technical-writing/METHOD.md
 methods/SOURCES.md
+references/apphosts.md
 references/brainstorm.md
 references/build.md
 references/decide.md
@@ -53,6 +57,7 @@ references/journey.md
 references/proof.md
 references/tickets.md
 references/wiki.md
+scripts/apphosts.py
 scripts/bundle.py
 scripts/continuity.py
 scripts/flow.py
@@ -65,6 +70,7 @@ scripts/remotes.py
 scripts/setup_lens.py
 scripts/tickets.py
 scripts/wiki.py
+scripts/wiki_documents.py
 scripts/wiki_evidence.py
 scripts/wiki_git.py
 scripts/workflow_settings.py
