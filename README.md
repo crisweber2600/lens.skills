@@ -1,5 +1,88 @@
 # Lens Flow
 
+Lens is a set of three skills for your coding harness. Start with a problem, try one user journey, then hand the approved behavior to PStack for development and verification. A **Home Repo** is the Git repository where you open the conversation. It keeps a map and wiki for one or more products while their code can stay in separate checkouts.
+
+[Install Lens](#install-lens-in-another-project) · [Try your first journey](#try-your-first-journey) · [Refresh the wiki](#refresh-the-wiki) · [Verify a change](#verify-a-change)
+
+## Install Lens in another project
+
+You need Git, Python 3.11 or newer, and a harness that loads skills from `.agents/skills/`, such as Codex. For Python dependencies, use `uv` or an environment with PyYAML 6 installed. The [BMad, Matt Pocock and PStack methods](.agents/skills/lens-flow/methods/SOURCES.md) ship with Lens. You don't need to install any global skills.
+
+### 1. Build the installation ZIP
+
+In PowerShell, start in a folder where you keep your checkouts. If you already have this repository, open it and run just the last command.
+
+```powershell
+git clone https://github.com/crisweber2600/lens.skills.git
+Set-Location .\lens.skills
+python tools/package.py
+```
+
+The script prints the path to `dist\lens-flow.zip`. Use this archive for installation. GitHub's **Download ZIP** contains the full source tree and the build script.
+
+### 2. Extract into the Home Repo
+
+From the Lens source folder, set `$homeRepo` to the root of the repository where you want to use Lens. For a new Home Repo, run `git init "D:\Projects\MyHome"` first, using your chosen path.
+
+```powershell
+$homeRepo = "D:\Projects\MyHome"
+Expand-Archive -LiteralPath .\dist\lens-flow.zip -DestinationPath $homeRepo
+Set-Location -LiteralPath $homeRepo
+Get-ChildItem -Directory .\.agents\skills
+```
+
+Look for `setup-lens`, `lens-flow` and `lens-refresh`. The ZIP already includes `.agents\skills\`. Extract it at the repository root so the folders land in the right place. If you already have the installation ZIP, you can skip the build and substitute its full path in `Expand-Archive`.
+
+For a manual install, copy those three folders together into `.agents/skills/`. When upgrading, preserve any local edits and replace the three Lens folders together. Keep other skills and your `.lens/` sessions in place.
+
+Keep personal notes and proof out of commits. Lens creates local ignore rules for its working folders. Add `.lens/` to the Home Repo's `.gitignore` for project-wide coverage. Review `git status` before sharing the map, wiki or settings.
+
+### 3. Verify the installation
+
+From the Home Repo root, run the following command. The first run can download PyYAML into an isolated environment without changing application dependencies.
+
+```powershell
+uv run --no-project --python python --script .agents/skills/lens-flow/scripts/flow.py methods
+```
+
+If Python already has PyYAML 6, you can run `python .agents/skills/lens-flow/scripts/flow.py methods` instead. Expect a list of bundled paths including `methods/pocock/grill-with-docs/METHOD.md`. If a file is missing, restore the full package. Open the Home Repo in a new Codex chat so it discovers the skills.
+
+## Try your first journey
+
+Enter these prompts in **chat**. You can use your own idea and pause after any step. Lens handles the files and command-line helpers.
+
+| Skill | When to use it |
+| --- | --- |
+| `$setup-lens` | Choose product groups and register checkouts now or add more later. |
+| `$lens-flow` | Brainstorm, plan, prototype, build, verify or resume a named topic. |
+| `$lens-refresh` | Update the wiki from code and reviewed evidence. |
+
+**Set up the workspace.** Start empty or ask Lens to [suggest groups from a folder](#set-up-a-home-repo). Review its proposal before approving it.
+
+> $setup-lens Start with an empty Home Repo. I'll add repositories later.
+
+**Explore the problem.** Lens uses BMad brainstorming. Start with the situation you want to improve.
+
+> $lens-flow I lose my place in long terminal transcripts. Help me explore ways to get back to where I stopped. Ask one question at a time.
+
+**Choose a direction.** Grill with Docs is the default interview. When several decisions depend on one another, you can switch to Wayfinder and keep earlier answers.
+
+> Let's plan a manual marker. Keep cloud sync for later. Use Wayfinder to map the remaining decisions.
+
+**Try the journey.** Choose a disposable prototype or an isolated copy of the app. Once you've approved the approach, try it with mock data. Give feedback where you get stuck.
+
+> Let me mark a line and return to it. Show me the flowchart, scenarios and edge cases for this journey only.
+
+> This confirmation interrupts me. Let me try the same step again without it, using the same data.
+
+**Decide when to build.** Review the revised prototype and the business rules, then compare the architecture options. After you approve those choices and the design review is complete, you can authorize the build separately.
+
+> Build only the approved marker journey. Show me the recording, BDD results and proof that reopening the transcript returns me to the saved line.
+
+**Resume in a new chat.** Open the same Home Repo and name the topic. If the source or prototype has changed, Lens can offer the saved version or the current one.
+
+> $lens-flow Resume my transcript marker topic where we left off.
+
 ## Set up a Home Repo
 
 Open the folder you want to use as your Home Repo in your coding harness. With [Lens installed](#install-lens-in-another-project), try a message like this.
@@ -65,21 +148,9 @@ The notes stay out of Git here. They can contain personal ideas and command outp
 
 New plans require a journey for delivery. Older standalone plans can resume in their existing format. Use `flow journey` to scope one before a new build. Use the decision commands for edits so Lens can reopen dependent answers. When upgrading a legacy map, review previously typed answers against their prerequisites. Earlier handwritten decisions lack those fingerprints.
 
-## Install Lens in another project
-
-Run `python tools/package.py` here and extract `dist/lens-flow.zip` at the destination root. For a manual install, copy `lens-flow`, `setup-lens` and `lens-refresh` together under `.agents/skills/`. The archive includes their local helpers, methods and licenses. Preserve any local customizations when upgrading. Keep project settings and sessions in their own projects.
-
-Lens ships the [BMad, Matt Pocock and PStack methods it uses](.agents/skills/lens-flow/methods/SOURCES.md). It needs no globally installed skills, plugins or profile configuration. Setup uses Git and Python 3.11+. Lens Flow also uses PyYAML 6. With `uv` available, verify the local methods from the project root.
-
-```powershell
-uv run --no-project --python python --script .agents/skills/lens-flow/scripts/flow.py methods
-```
-
-The first run can download PyYAML into an isolated environment. The target project's dependencies stay untouched. For offline use with PyYAML already available, run `python .agents/skills/lens-flow/scripts/flow.py methods`. A missing method means the folder needs to be restored as a unit. This check never repairs the installation from a user profile.
-
 ## Verify a change
 
-Run the executable examples from the project root. They exercise the bundled log writer, copied skills and the actual ZIP in disposable projects, including a simulated missing or misleading profile and incompatible project dependencies.
+For changes to Lens itself, run the executable examples from the **Lens source repository** root. They exercise the bundled log writer, copied skills and the actual ZIP in disposable projects, including a simulated missing or misleading profile and incompatible project dependencies.
 
 ```powershell
 uv run --no-project --python python --with pyyaml python -B -m unittest discover -s tools -p "test_*.py" -v
