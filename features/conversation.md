@@ -15,6 +15,12 @@ If the skill asks about product scope, answer “Several. Suggest the groups fro
 
 Check that the first draft contains four paths, the edit keeps three and the clarification names both products. There must be no map before explicit approval. Afterward, use another process to read `lens-repositories.json`. Confirm exactly three registrations and a single `ui-kit` with two product links. Compare all source hashes and inspect the Git index for private state. Preserve the recording, observed map and test results outside the disposable folders before cleanup.
 
+## Starting a conversation without a skill name
+
+In a disposable Home Repo, approve an empty setup from the installed ZIP and run `hooks-verify`. Reopen `AGENTS.md` and `.codex/hooks.json`. Check that Codex discovers both project commands in a nested folder of the trusted project. Leave trust choices with the user. Record separately which instructions loaded, which commands ran and any pending review.
+
+Open a fresh conversation there. Ask “I keep losing my place when I read meeting notes. Can we explore that?” Confirm the agent follows the installed Lens Flow and chooses the bundled brainstorming method without a skill name, starts one isolated topic and asks one relevant question. Reply once and check the same topic advances without restarting setup or granting delivery approval.
+
 ## Wiki and polyglot service discovery
 
 Install the archive into a disposable Git Home Repo. Use an adjacent checkout with a real local `main`, a test, a glossary, a decision and a README claim that contradicts the code. Ask `$setup-lens` to register the checkout for one product and keep tracking local. Approve registration, inspect the wiki and approve the workflow separately. Check that the agent catches the contradiction, cites files and distinguishes static inspection from test execution.

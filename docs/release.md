@@ -36,6 +36,7 @@ The Windows trials used Python 3.12, Git, PyYAML 6 and a coding harness without 
 | What the trial challenged | Observed behavior |
 | --- | --- |
 | A shared repository and an edited selection | The approved map kept one checkout and both product links. An independent read detected a deliberately faulty implementation. |
+| A fresh chat with no skill name | The Home Repo instruction led the agent to bundled brainstorming and a single topic across two turns. Codex CLI discovered both [project hooks](../README.md#follow-lens-automatically) from a nested directory. The CLI left them pending review. The scenarios ran both commands separately. |
 | Source review and registration | The installed skill built a cited wiki and flagged a README claim that conflicted with code. Adding a checkout preserved prior source reviews. |
 | Aspire setup and service discovery | On Windows, the installed CLI and a fresh isolated install initialized local agent skills. The generated AppHost connected a Node.js caller to Python and a .NET caller to .NET. Both consumers returned HTTP 200 using injected endpoints. |
 | Project settings through dispatch | A clean installation retained the selected team, label vocabulary, domain docs and PStack defaults. Provider references were simulated. |

@@ -53,7 +53,7 @@ Enter these prompts in **chat**. You can use your own idea and pause after any s
 
 | Skill | When to use it |
 | --- | --- |
-| `$setup-lens` | Register checkouts, build the wiki, prepare Aspire where applicable, and configure issue tracking and PStack. |
+| `$setup-lens` | Make Lens the default in the Home Repo, register checkouts, build the wiki, prepare Aspire where applicable and configure tracking and PStack. |
 | `$lens-flow` | Brainstorm, plan, prototype, build, verify or resume a named topic. |
 | `$lens-refresh` | Update the wiki from code and reviewed evidence. |
 
@@ -61,9 +61,9 @@ Enter these prompts in **chat**. You can use your own idea and pause after any s
 
 > $setup-lens Start with an empty Home Repo. Keep tickets local and use the current session for PStack. I'll add repositories later.
 
-**Explore the problem.** Lens uses BMad brainstorming. Start with the situation you want to improve.
+**Explore the problem.** After [setting up automatic guidance](#follow-lens-automatically), you can skip the skill name. Lens uses BMad brainstorming. Start with the situation you want to improve.
 
-> $lens-flow I lose my place in long terminal transcripts. Help me explore ways to get back to where I stopped. Ask one question at a time.
+> I lose my place in long terminal transcripts. Help me explore ways to get back to where I stopped. Ask one question at a time.
 
 **Choose a direction.** Grill with Docs is the default interview. When several decisions depend on one another, you can switch to Wayfinder and keep earlier answers.
 
@@ -98,6 +98,21 @@ Lens shows a draft grouped by product. You can change the selection or ask for c
 Only an explicit approval of the current draft saves registrations. Lens reopens `lens-repositories.json` to verify the result. Adding repositories preserves prior registrations. The map can be shared through Git. Local paths, approvals and recovery data stay in ignored setup directories under `.lens/`. Lens does not stage or push the map.
 
 Discovery uses Git metadata, folder structure and local `package.json` file dependencies as clues. Folder scans skip hidden directories, linked paths and dependency trees. You can give Lens explicit checkout paths and HTTPS or SSH Git URLs. Supply likely local paths to find matching checkouts. Lens shows you the reuse choice or a proposed clone destination before you approve. Keep credentials out of URLs. HTTPS cloning uses isolated Git configuration with redirects disabled. Use an existing checkout or configured SSH access for a private source.
+
+### Follow Lens automatically
+
+Approving setup adds a short Lens instruction to the Home Repo's `AGENTS.md` and any active root `AGENTS.override.md`. It also adds two Codex project hooks in `.codex/hooks.json`. `SessionStart` points new and resumed sessions to the installed Lens Flow. `UserPromptSubmit` reminds the agent to follow it on each request. Both commands print fixed guidance and ignore the prompt. This works for empty Home Repos and workflow-only setup too.
+
+**In Codex, open the trusted Home Repo and review the two Lens hooks** in **Settings > Hooks** or with `/hooks` in the CLI. Start a fresh chat and describe what you want to do. [Codex skips new or changed hooks until you trust them](https://developers.openai.com/codex/hooks/#review-and-trust-hooks). Harnesses that read `AGENTS.md` can follow the guidance independently.
+
+For an existing Home Repo, update the three skills and ask `$setup-lens` to install the hooks. You can also run these commands from its root.
+
+```powershell
+python -B .agents/skills/lens-flow/scripts/setup_lens.py hooks-install
+python -B .agents/skills/lens-flow/scripts/setup_lens.py hooks-verify
+```
+
+`configured` confirms the project files. If verification reports `incomplete`, review the warnings, resolve any conflict and rerun the commands. Setup preserves existing instructions, unrelated hooks and your trust choices. It leaves other checkouts alone.
 
 ### Build the wiki and add repositories
 
@@ -213,4 +228,4 @@ uv run --no-project --python python --with pyyaml python -B -m unittest discover
 uv run --no-project --python python --with behave --with pyyaml python -B -m behave
 ```
 
-Then run the [conversation trials](features/conversation.md). The [setup scenarios](features/setup.feature) check discovery, editing and approval. The [wiki scenarios](features/wiki_onboarding.feature) check initial setup and additions. The [ticket scenarios](features/ticket_delivery.feature) exercise all five tracker configurations through PStack dispatch. The [recovery scenarios](features/recovery.feature) interrupt a real save and introduce competing edits. A passing command cannot tell you whether the agent listened.
+Then run the [conversation trials](features/conversation.md). The [setup scenarios](features/setup.feature) check discovery, editing and approval. The [hook scenarios](features/hooks.feature) run the installed commands and check that existing settings survive. The [wiki scenarios](features/wiki_onboarding.feature) check initial setup and additions. The [ticket scenarios](features/ticket_delivery.feature) exercise all five tracker configurations through PStack dispatch. The [recovery scenarios](features/recovery.feature) interrupt a real save and introduce competing edits. A passing command cannot tell you whether the agent listened.

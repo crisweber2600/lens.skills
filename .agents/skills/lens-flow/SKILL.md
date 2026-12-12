@@ -7,6 +7,8 @@ description: "Start or resume Lens Flow. Brainstorm with BMad, use Grill with Do
 
 Guide one conversation. Take care of files, tools and transitions yourself. Let the user supply the ideas, product judgments and scope. Keep talking about their problem in their words. Never ask them to retype a handoff.
 
+Apply these instructions to ordinary requests in a configured Home Repo, even without a skill name. Treat session and prompt reminders as context. Route the user's actual request, answer direct questions briefly and continue a matching topic at its current stage. A reminder alone never starts a topic or approves a transition.
+
 Run [flow.py](scripts/flow.py) from the target project root. In these instructions `flow` means `uv run --no-project --python python --script "<this-skill>/scripts/flow.py"`. With Python 3.11+ and PyYAML 6 already available, `python "<this-skill>/scripts/flow.py"` also works. Leave the target application's dependencies untouched.
 
 Keep the same lowercase topic slug throughout. Files under `.lens/<slug>/` are local working notes. Keep sensitive data out of them and check the project's ignore rules before sharing changes.
