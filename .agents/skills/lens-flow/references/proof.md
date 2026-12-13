@@ -95,3 +95,38 @@ Run `flow finish <topic> evidence/review-<run>.json`. Retain the printed Markdow
 For every delivery, run `flow complete <topic> --journey <id>` in a fresh process. It revalidates the saved report and prints one `Lens verified` line with the exact report filename. Use it only for this revision and include the link in the same statement as the delivery claim. A checkpoint stores working notes. It cannot grant completion. Legacy standalone reports remain readable. Use a reviewed journey for a new delivery.
 
 The helper checks scope, freshness, hashes, provenance bindings and required review fields. It does not establish a person's identity, play a recording, recognize all manipulations or judge whether a capture proves the promised behavior. Those judgments belong to the independent reviewer. Local proof records assume trusted control of the checkout and the harness.
+
+## Inspect delivery stages
+
+Run these commands in the Home Repo. Replace the example topic, journey and candidate values. The optional PR check uses the live worker for the specified setup topic (default `setup`).
+
+```powershell
+$flow = '.agents/skills/lens-flow/scripts/flow.py'
+uv run --script $flow stages example --journey export
+uv run --script $flow stages example --journey export --repository $repoId --pr 42 --merge $mergeSha
+uv run --script $flow record-release example --journey export evidence/deploy.json
+uv run --script $flow record-release example --journey export evidence/scheduled.json
+uv run --script $flow stages example --journey export
+```
+
+Read each field separately. `local` reruns `complete`. `pullRequest` is unchecked unless you specify an exact repository, PR and merge SHA. It requires a [live approval](pr-review.md). `deployment` describes the last independently observed activation or rollback. `production` shows the latest accepted observation for each trigger on that activation, including failed outcomes. A new activation clears those current observations. Missing evidence means unconfirmed. Inspect the timestamps and revisions. These are independent records and may refer to different commits.
+
+For each event, retain a private JSON manifest and a separate normalized provider readback under the selected journey's `evidence/`. For example, use the following shape for `evidence/scheduled.json` after recording deployment `release-8`. Replace the sample values and hash the exact readback file.
+
+```json
+{
+  "topic": "example", "journey": "export", "repository": "<repository ID>",
+  "target": "export-service", "environment": "production",
+  "deployment": "release-8", "revision": "<full lower-case Git SHA>",
+  "kind": "runtime", "trigger": "scheduled", "outcome": "passed", "run": "job-312",
+  "observed": "2026-04-04T09:15:00Z", "observer": "Alex", "reviewer": "Sam",
+  "finding": "The scheduler started job 312 and the consumer opened the new export.",
+  "capture": {"path": "evidence/scheduled-readback.json", "sha256": "<SHA-256>"}
+}
+```
+
+- For `deploy` or `rollback` omit `trigger`, `outcome` and `run`. Use a unique deployment ID for each activation. Record in observation order with timezone-aware timestamps. Track one repository and target per journey. A bound product requires a registered repository from that product.
+- The readback JSON repeats all manifest fields except `observer`, `reviewer`, `finding` and `capture`. Include a `source` string identifying the independent system of record and a `downstream` string describing the observed effect. Keep the original provider response available privately for the reviewer.
+- For `runtime` use the actual `manual`, `scheduled`, `event` or `interactive` trigger, the provider run ID and `passed` or `failed`. Use a distinct execution for every claim. A manual success cannot establish scheduled behavior. A process exit alone cannot establish the downstream result.
+
+The helper reopens the local release history, manifests and capture hashes on every read. It depends on independently collected provider evidence and trusted reviewers. It cannot authenticate the author's identity or discover intervening deployments on its own. Recording an observation never deploys code, votes, or closes a journey.

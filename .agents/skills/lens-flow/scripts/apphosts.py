@@ -372,16 +372,16 @@ def evidence(manifest, checkouts, candidates, members):
     observed = {(entry["repository"], entry["path"], entry.get("kind")) for entry in candidates["services"]}
     services = manifest["services"].values()
     identifiers = {(entry["repository"], entry["path"], entry.get("kind")) for entry in services}
-    require(identifiers <= observed, "Choose service projects found on local main in the registered repositories.")
+    require(identifiers <= observed, "Choose service projects found on the local working trunk in the registered repositories.")
     for entry in services:
         if "kind" in entry:
             directory = working_directory(entry)
             require(directory == "." or any(path.startswith(directory + "/")
                                              for path in checkouts[entry["repository"]].paths),
-                    "Choose a working directory found on the service repository's local main.")
+                    "Choose a working directory found on the service repository's local working trunk.")
     repositories = sorted({item["repository"] for item in services})
     return {
-        "source": {repo: checkouts[repo].main for repo in repositories},
+        "source": {repo: checkouts[repo].revision for repo in repositories},
         "existing": [item for item in candidates["existing"] if item["repository"] in members],
     }
 

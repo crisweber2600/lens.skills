@@ -259,7 +259,12 @@ def unchanged_proposals(ctx):
 def map_privacy(ctx):
     saved = ctx.setup_map
     assert saved.keys() == {"version", "revision", "products", "repositories"}, saved
-    assert all(row.keys() == {"id", "name", "products"} for row in saved["repositories"]), saved
+    approved = ctx.setup_draft["trunks"]
+    for row in saved["repositories"]:
+        assert row.keys() in ({"id", "name", "products"}, {"id", "name", "products", "trunk"}), saved
+        assert row.get("trunk", "main") in {
+            data["branch"] for key, data in approved.items() if Path(key).name == row["name"]
+        }, saved
     raw = json.dumps(saved)
     for private in (*PROPOSED, EXPERIMENT, ctx.setup_scope[2], ctx.setup_draft["revision"],
                     ctx.setup_root.name, ctx.setup_parent.name, ctx.setup_scope[1].name):
@@ -319,3 +324,28 @@ def advance_map(ctx):
 @when("I attempt to approve the current setup revision")
 def attempt_approval(ctx):
     setup(ctx, "approve", ctx.setup_draft["revision"], rejection=ctx.setup_rejection)
+
+@when("I select the develop trunk on a checkout whose default is main")
+def select_trunk(ctx):
+    repo = ctx.setup_parent / "Orchard/web"
+    git(ctx, repo, "branch", "-M", "main")
+    git(ctx, repo, "branch", "develop")
+    ctx.setup_original_sources = source_state(ctx)
+    draft = setup(ctx, "scan", str(repo))
+    key, = draft["selection"]
+    ctx.setup_draft = setup(ctx, "set-trunk", draft["revision"], key, "develop")
+    assert ctx.setup_draft["revision"] != draft["revision"]
+
+
+@then("the reopened PR options offer GitHub and Azure DevOps on develop")
+def pr_options(ctx):
+    options = setup(ctx, "pr-options")["repositories"]
+    assert options == ctx.setup_saved["prReview"]
+    ctx.pr_option, = options
+    assert ctx.pr_option["providers"] == ["github", "ado"]
+    assert ctx.pr_option["trunk"] == "develop"
+
+
+@then("PR review still requires its own approval")
+def inactive_profile(ctx):
+    setup(ctx, "pr-verify", ctx.pr_option["id"], rejection="pr profile")

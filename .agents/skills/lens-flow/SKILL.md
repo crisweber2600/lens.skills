@@ -43,7 +43,7 @@ Give delegates fresh context with the selected project, topic, local method path
 
 Never mark implementation complete, close a ticket or describe delivery as verified from a checkpoint, test summary, review note or tracker status. This applies to incidents and combined reviews too. Use the [journey approval path](references/journey.md), reviewed handoff, [PStack dispatch and ticket acceptance](references/tickets.md#deliver-one-ready-ticket) and [independent verification](references/proof.md). An approval to combine meetings or substitute CLI evidence changes only that part of the workflow.
 
-Before reporting a completed delivery, reopen the report and run `flow complete <topic> --journey <id>` in a fresh process. Include its exact output on its own line and link the report in the completion statement using the `.lens/<topic>/journeys/<id>/verification/` path. If anything fails or is missing, keep delivery open, repair the gap within scope or state the blocker. Separate local acceptance from production results.
+Before reporting a completed delivery, reopen the report and run `flow complete <topic> --journey <id>` in a fresh process. Include its exact output on its own line and link the report in the completion statement using the `.lens/<topic>/journeys/<id>/verification/` path. If anything fails or is missing, keep delivery open, repair the gap within scope or state the blocker. Separate local acceptance from PR approval, deployment and runtime behavior. Use [delivery stages](references/proof.md#inspect-delivery-stages). For current PR claims use the [event-driven reviewer](references/pr-review.md) and the exact provider merge. Revalidate the worker itself if its sources or trusted inputs change.
 
 ## Pick up the thread
 

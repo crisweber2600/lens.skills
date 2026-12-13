@@ -22,9 +22,12 @@ run = subprocess.run
 def transport(argv, *args, **kwargs):
     if argv[0] != 'git' or 'clone' not in argv:
         return run(argv, *args, **kwargs)
-    assert argv[:7] == ['git', '-c', 'http.followRedirects=false', 'clone', '--quiet', '--template=', '--']
+    assert argv[:6] == ['git', '-c', 'http.followRedirects=false', 'clone', '--quiet', '--template=']
+    options = argv[6:-3]
+    assert not options or len(options) == 2 and options[0] == '--branch'
+    assert argv[-3] == '--'
     assert kwargs['env']['GIT_ALLOW_PROTOCOL'] == 'https:ssh'
-    url, destination = argv[7:]
+    url, destination = argv[-2:]
     destination = Path(destination)
     with open(log, 'a', encoding='utf8') as stream:
         stream.write(json.dumps([url, str(destination)]) + '\n')
@@ -32,7 +35,7 @@ def transport(argv, *args, **kwargs):
         destination.mkdir()
         (destination / 'partial').write_text('discard')
         return subprocess.CompletedProcess(argv, 1, stderr=b'Transport may print sensitive details.')
-    result = run(['git', 'clone', '--no-local', '--quiet', '--', repository, str(destination)], check=True)
+    result = run(['git', 'clone', '--no-local', '--quiet', *options, '--', repository, str(destination)], check=True)
     run(['git', '-C', str(destination), 'remote', 'set-url', 'origin', url], check=True)
     if mode == 'conflict':
         Path(target).mkdir()
@@ -66,7 +69,7 @@ class OnboardingTest(unittest.TestCase):
         self.map = self.home / "lens-repositories.json"
         self.env = dict(os.environ, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
         self.git(self.root, "init", "-q", str(self.home))
-        self.git(self.root, "init", "-q", str(self.fixture))
+        self.git(self.root, "init", "-q", "-b", "main", str(self.fixture))
         (self.fixture / "hello.txt").write_text("Hello from the fixture.", encoding="utf-8")
         self.git(self.fixture, "add", "hello.txt")
         self.git(self.fixture, "-c", "user.name=Setup Test", "-c", "user.email=setup@example.invalid",
@@ -159,6 +162,29 @@ class OnboardingTest(unittest.TestCase):
         self.assertEqual(self.command("verify")["status"], "saved")
         self.assertEqual(len(self.calls()), 2)
 
+    def test_clone_trunk_mismatch_requires_fresh_approval_for_an_explicit_branch(self):
+        self.git(self.fixture, "branch", "-m", "development")
+        draft = self.draft()
+        self.assertEqual(draft["trunks"][str(self.destination)]["branch"], "main")
+        error = self.command("approve", draft["revision"], code=1)
+        self.assertIn("selected working trunk main is unavailable", error)
+        self.assertFalse(self.destination.exists())
+        self.assertFalse(self.map.exists())
+        self.assertFalse(list(self.root.glob(".lens-clone-*")))
+
+        # The advertised default still differs from the explicitly chosen trunk.
+        self.git(self.fixture, "branch", "integration/stable")
+        self.command("restart", draft["revision"])
+        fresh = self.draft()
+        selected = self.command("set-trunk", fresh["revision"], str(self.destination), "integration/stable")
+        self.assertEqual(len(self.calls()), 1)
+        result = self.command("approve", selected["revision"])
+        self.assertEqual(result["status"], "saved")
+        self.assertEqual(self.git(self.destination, "branch", "--show-current").strip(), "integration/stable")
+        self.assertEqual(json.loads(self.map.read_bytes())["repositories"][0]["trunk"], "integration/stable")
+        self.assertEqual({self.git(self.fixture, "rev-parse", "integration/stable").strip()},
+                         {row["revision"] for row in result["wiki"]["pending"]})
+
     def test_interruption_after_verified_clone_does_not_retry_transport(self):
         draft = self.draft()
         self.command("approve", draft["revision"], mode="interrupt", code=81)
@@ -206,7 +232,7 @@ class OnboardingTest(unittest.TestCase):
 
     def test_empty_clone_is_valid(self):
         empty = self.root / "empty"
-        self.git(self.root, "init", "-q", str(empty))
+        self.git(self.root, "init", "-q", "-b", "main", str(empty))
         self.fixture = empty
         self.command("approve", self.draft()["revision"])
         self.assertEqual(self.command("verify")["status"], "saved")

@@ -318,6 +318,9 @@ def run(args):
         require(folder.is_dir(), "Missing journey. Select the journey scope first.")
         journey.read_scope(folder)
         journey.product(topic)
+    if args.action in ("stages", "record-release"):
+        import release_evidence
+        return release_evidence.run(folder, args)
     if args.action == "checkpoint":
         require(not continuity.completion_claim(args.step),
                 "Checkpoints are work notes. Use flow complete for a current PStack completion claim.")
@@ -492,6 +495,8 @@ def run(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     actions = parser.add_subparsers(dest="action", required=True)
+    import release_evidence
+    release_evidence.commands(actions)
     proof.add_commands(actions)
     tickets.register(actions, nonempty)
     journey.register(actions, nonempty)

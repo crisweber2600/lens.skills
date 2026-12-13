@@ -60,11 +60,11 @@ def validate(record, repositories, checkouts):
             "Provide a repository, optional product, revision and cited sections.")
     repo, product = record["repository"], record.get("product")
     require(isinstance(repo, str) and repo in repositories and repo in checkouts,
-            "Choose a registered repository with readable local main.")
+            "Choose a registered repository with a readable local working trunk.")
     require(product is None or product in repositories[repo]["products"],
             "The product must own this repository.")
     checkout = checkouts[repo]
-    require(record["revision"] == checkout.main, "The documentation revision changed. Inspect current local main.")
+    require(record["revision"] == checkout.revision, "The documentation revision changed. Inspect the current working trunk.")
     sections = record["sections"]
     headings = PRODUCT if product else TECHNICAL
     require(isinstance(sections, dict) and sections.keys() == headings.keys(),
@@ -80,14 +80,14 @@ def validate(record, repositories, checkouts):
         require(isinstance(paths, list) and 1 <= len(paths) <= 30
                 and all(isinstance(path, str) and path in checkout.paths for path in paths)
                 and len(set(paths)) == len(paths), "Cite regular tracked paths at the reviewed revision.")
-    return source_file(repo, product, checkout.main)
+    return source_file(repo, product, checkout.revision)
 
 
 def collect(home, repositories, checkouts, selected, read, parse, warn):
     records, pending = {}, []
     for repo, item in sorted(repositories.items()):
         checkout = checkouts.get(repo)
-        revision = checkout.main if checkout else None
+        revision = checkout.revision if checkout else None
         for product in [None, *sorted(set(item["products"]) & set(selected))]:
             if revision:
                 relative = source_file(repo, product, revision)

@@ -296,6 +296,11 @@ class TicketDeliveryTest(unittest.TestCase):
         self.scoped("finish", "evidence/combined/review.json")
         self.assertIn("Verified journey", self.scoped("report"))
         self.assertIn("Lens verified delivery register verified-", self.scoped("complete"))
+        stages = json.loads(self.scoped("stages"))
+        self.assertEqual(stages["local"], self.scoped("complete"))
+        self.assertEqual(stages["pullRequest"], "unchecked")
+        self.assertEqual(stages["deployment"], "unconfirmed")
+        self.assertEqual(stages["production"], "unconfirmed")
         self.assertEqual(self.states(), {"save": "verified", "reject": "verified"})
         final, = (self.journey / "verification").glob("verified-*.json")
         accepted = json.loads(final.read_bytes())["tickets"]

@@ -80,3 +80,11 @@ Feature: Set up local repositories in a Home Repo
       | change               |
       | a replaced checkout  |
       | a newer map revision |
+
+  @pr-review
+  Scenario: Approving a working trunk does not activate a PR reviewer
+    When I select the develop trunk on a checkout whose default is main
+    And I approve the current setup proposal
+    Then the reopened PR options offer GitHub and Azure DevOps on develop
+    And PR review still requires its own approval
+    And the source checkouts are unchanged

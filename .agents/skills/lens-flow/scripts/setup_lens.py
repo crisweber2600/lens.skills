@@ -54,7 +54,7 @@ def alternatives(candidates):
     return [options for options in paths.values() if len(options) > 1]
 
 
-def response(draft):
+def response(draft, trunks):
     selection = draft["selection"]
     excluded = sorted(draft["candidates"].keys() - selection.keys())
     count = len(selection)
@@ -80,6 +80,8 @@ def response(draft):
             for key in selection:
                 if key not in draft["clones"] and draft["candidates"][key]["remote"] == origin:
                     lines.append(f"Reuse {key} for {entry['url']}")
+        for key, choice in trunks.items():
+            lines.append("Working trunk for " + key + "   " + (choice["branch"] or "choose a branch"))
         omitted = dict.fromkeys(excluded)
         for paths in alternatives(draft["candidates"]):
             if all(path in omitted for path in paths):
@@ -101,7 +103,7 @@ def response(draft):
             if len(labels) > 1:
                 lines.append(f"{' and '.join(labels)} share one {relative} entry.")
     return {"message": "\n".join(lines), "revision": draft["revision"], "status": draft["status"],
-            "selection": selection, "excluded": excluded}
+            "selection": selection, "excluded": excluded, "trunks": trunks}
 
 
 def run(args):
@@ -131,6 +133,12 @@ def run(args):
             records = read_json(args.records)
             require(isinstance(records, (dict, list)), "Provide cited reviews as a JSON object or array.")
             return after_setup(home, {"status": "recorded"}, documents=records if isinstance(records, list) else [records])
+        if args.action.startswith("pr-hook-"):
+            from pr_subscriptions import configure
+            return configure(manager, args)
+        if args.action.startswith("pr-"):
+            from pr_setup import configure
+            return configure(manager, args, read_json(args.settings) if args.action == "pr-propose" else None)
         if args.action.startswith("apphost-"):
             from apphosts import run_apphosts, wiring_workflow
             from wiki import _bindings, _checkouts
@@ -180,22 +188,26 @@ def run(args):
                     draft["selection"].pop(path, None)
             validate_draft_selection(draft)
             draft.update(base=manager.base()[0], status="pending", clarified=False)
+            manager.prepare_trunks(draft)
             manager.save(draft)
         else:
             draft = manager.load()
             if args.action == "restart":
                 require(args.revision == draft["revision"], "Stale save. Check the current draft.")
                 manager.restart(draft)
-            elif args.action in ("approve", "select", "clarify"):
+            elif args.action in ("approve", "select", "clarify", "set-trunk"):
                 require(draft["status"] == "pending" and args.revision == draft["revision"],
                         "Stale approval or edit. Show the current draft.")
                 if args.action == "approve":
                     manager.approve(draft)
+                elif args.action == "set-trunk":
+                    manager.set_trunk(draft, args.repository, args.branch)
                 else:
                     if args.action == "select":
                         selection = read_json(args.selection)
                         draft["selection"] = selection
                         validate_draft_selection(draft)
+                        manager.prepare_trunks(draft)
                     draft["clarified"] = args.action == "clarify"
                     manager.save(draft)
             elif args.action == "resume":
@@ -203,11 +215,13 @@ def run(args):
             elif args.action == "verify" or draft["status"] == "saved":
                 require(draft["status"] == "saved", "No completed approval. Check the current draft.")
                 manager.verify(draft)
-        result = response(draft)
+        result = response(draft, manager.trunk_options(draft))
         if args.action in ("approve", "resume", "verify") and draft["status"] == "saved":
             result["hooks"] = project_hooks(home, install=args.action != "verify")
     if args.action in ("approve", "resume", "verify") and draft["status"] == "saved":
         after_setup(home, result)
+        from pr_setup import options
+        result["prReview"] = options(manager)
         hosts = result["wiki"].get("apphosts", {})
         if args.action != "verify" and hosts.get("applicable"):
             import aspire_setup
@@ -242,6 +256,25 @@ def main():
         actions.add_parser(command)
     actions.add_parser("workflow-propose").add_argument("settings", help="JSON object, or - for standard input")
     actions.add_parser("workflow-approve").add_argument("revision")
+    actions.add_parser("pr-options", help="Offer provider review for registered repositories.")
+    for name in ("pr-hook-plan", "pr-hook-install", "pr-hook-verify"):
+        command = actions.add_parser(name)
+        command.add_argument("repository")
+        if name == "pr-hook-plan":
+            command.add_argument("endpoint")
+        if name == "pr-hook-install":
+            command.add_argument("revision")
+    for name in ("pr-propose", "pr-approve", "pr-verify", "pr-pause"):
+        command = actions.add_parser(name)
+        command.add_argument("repository")
+        if name == "pr-propose":
+            command.add_argument("settings", help="JSON PR profile or - for stdin")
+        if name in ("pr-approve", "pr-pause"):
+            command.add_argument("revision")
+    trunk = actions.add_parser("set-trunk", help="Choose the proposed working branch before approval.")
+    trunk.add_argument("revision")
+    trunk.add_argument("repository")
+    trunk.add_argument("branch")
     for command in ("empty", "show", "verify", "resume"):
         actions.add_parser(command)
     for command in ("select", "clarify", "approve", "restart"):

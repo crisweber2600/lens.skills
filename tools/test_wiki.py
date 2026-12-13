@@ -88,6 +88,71 @@ class WikiTest(unittest.TestCase):
         self.assertIn("No products are registered", (self.home / "wiki/README.md").read_text(encoding="utf-8"))
         self.assertEqual([], self.refresh()["changed"])
 
+    def test_working_trunk_drives_setup_source_reviews_and_refresh(self):
+        main = self.commit("main", {"base.txt": "starting point"})
+        self.git(self.repo, "switch", "-qc", "development/stable")
+        trunk = self.commit("trunk", {"src/main.py": "print('on the working trunk')"})
+        self.git(self.repo, "switch", "-qc", "topic", "main")
+        self.commit("topic", {"topic.txt": "exclude from the working tree inventory"})
+        self.git(self.repo, "update-ref", "refs/remotes/origin/development/stable", trunk)
+        self.git(self.repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/development/stable")
+
+        self.register(["Alpha", "Beta"])
+        mapping_path = self.home / "lens-repositories.json"
+        mapping = json.loads(mapping_path.read_bytes())
+        self.assertEqual(mapping["repositories"][0]["trunk"], "development/stable")
+        overview = self.technical.read_text(encoding="utf-8")
+        self.assertIn(f"Local development/stable at ` {trunk} `", overview)
+        self.assertIn("src/main.py", overview)
+        self.assertIn("refs/heads/topic", overview)
+        self.assertNotIn("topic.txt", overview)
+        self.assertEqual("topic", self.git(self.repo, "branch", "--show-current"))
+
+        evidence = self.scoped(revision=trunk, behavior="Verified on working trunk", paths=["src/main.py"])
+        self.evidence(verification=[evidence])
+        self.refresh()
+        product_page = self.product_page().read_text(encoding="utf-8")
+        self.assertIn(f"**Implemented** on local development/stable at ` {trunk} `", product_page)
+        self.assertIn("**Awaiting release.**", product_page)
+
+        reviews = self.refresh()["documentation"]
+        self.assertEqual({trunk}, {item["revision"] for item in reviews})
+        review = dict(repository=self.repository, revision=trunk, sections={
+            name: dict(text="Observed on the working trunk.", paths=["src/main.py"])
+            for name in ("purpose", "architecture", "verification")
+        })
+        self.assert_rejected_review(dict(review, revision=main))
+        self.cli("setup_lens.py", "document", json.dumps(review))
+        self.assertIn("Observed on the working trunk.", self.technical.read_text(encoding="utf-8"))
+        draft = self.cli("setup_lens.py", "scan", str(self.root))
+        selected = self.cli("setup_lens.py", "select", draft["revision"], json.dumps({"service": ["Alpha"]}))
+        edited = self.cli("setup_lens.py", "set-trunk", selected["revision"], "service", "main")
+        self.cli("setup_lens.py", "approve", edited["revision"])
+        updated = json.loads(mapping_path.read_bytes())
+        self.assertEqual(updated["products"], mapping["products"])
+        self.assertEqual(updated["repositories"], [{**mapping["repositories"][0], "trunk": "main"}])
+        self.assertEqual({main}, {item["revision"] for item in self.refresh()["documentation"]})
+        self.assertIn("**Current implementation unknown.**", self.product_page().read_text(encoding="utf-8"))
+
+    def test_working_trunk_rejects_non_branches_and_reports_a_removed_branch(self):
+        trunk = self.commit("main", {"base.txt": "starting point"})
+        self.git(self.repo, "tag", "release")
+        self.git(self.repo, "branch", "development")
+        draft = self.cli("setup_lens.py", "scan", str(self.root))
+        for value in ("release", "HEAD", trunk, "main~1", "refs/heads/main", "@{-1}"):
+            result = subprocess.run(
+                [sys.executable, "-B", SCRIPTS / "setup_lens.py", "set-trunk", draft["revision"], "service", value],
+                cwd=self.home, env=self.env, capture_output=True, encoding="utf-8", check=False,
+            )
+            self.assertEqual(1, result.returncode, result)
+            self.assertIn("working trunk", result.stderr)
+        edited = self.cli("setup_lens.py", "set-trunk", draft["revision"], "service", "development")
+        self.cli("setup_lens.py", "approve", edited["revision"])
+        self.git(self.repo, "branch", "-D", "development")
+        refreshed = self.refresh(status=2)
+        self.assertTrue(any("local development" in warning for warning in refreshed["warnings"]))
+        self.assertEqual({None}, {item["revision"] for item in refreshed["documentation"]})
+
     def test_verify_recovers_interrupted_index_and_tracks_scoped_source_reviews(self):
         main = self.commit("first", {"main.py": "print(1)"})
         self.register(["Alpha", "Beta"])

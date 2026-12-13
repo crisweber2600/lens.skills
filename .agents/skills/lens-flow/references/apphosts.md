@@ -1,6 +1,6 @@
 # Aspire AppHosts in the Home Repo
 
-Run Setup Lens `apphost-candidates --product PRODUCT` from the Home Repo. It reads that product's checkouts on local `main`. Review its `workflow`, the actual start commands, existing AppHosts and Aspire configuration in the Home Repo and source repositories. Check for missing checkouts before claiming full coverage.
+Run Setup Lens `apphost-candidates --product PRODUCT` from the Home Repo. It reads that product's checkouts on each configured local working trunk. Review its `workflow`, the actual start commands, existing AppHosts and Aspire configuration in the Home Repo and source repositories. Check for missing checkouts before claiming full coverage.
 
 ## Use Aspireify for existing applications
 

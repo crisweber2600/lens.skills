@@ -1,4 +1,4 @@
-"""Find workload evidence on local main. Never execute package scripts or infer trust."""
+"""Find workload evidence on the local working trunk. Never execute package scripts or infer trust."""
 
 import json
 from pathlib import PurePosixPath

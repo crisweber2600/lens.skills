@@ -8,7 +8,7 @@ import tempfile
 from pathlib import Path
 
 import apphosts
-from inventory import _folder
+from inventory import DEFAULT_TRUNK, _folder
 from polyglot import runtime
 from registration import digest, encode, local, read_map, require, unique_fields
 import wiki_documents as documentation
@@ -199,9 +199,9 @@ def _checkouts(repositories, bindings, warn):
             if len(matches) != 1:
                 raise ValueError
             path, identity = matches[0]
-            checkouts[identifier] = Checkout(discover_checkout(path, identity))
+            checkouts[identifier] = Checkout(discover_checkout(path, identity), repo.get("trunk", DEFAULT_TRUNK))
         except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired):
-            warn(f"Repository {_plain(repo['name'])} has no verified readable local main. Check its binding and main branch.")
+            warn(f"Repository {_plain(repo['name'])} has no verified readable local {_plain(repo.get('trunk', DEFAULT_TRUNK))}. Check its binding and configured branch.")
     return checkouts
 
 
@@ -217,7 +217,7 @@ def _repository_page(repo, checkout, review, discovery):
     directories, extensions, entrypoints, architecture, migrations = source_groups(checkout.paths)
     lines = [
         f"# {_plain(repo['name'])}", "",
-        f"Local main at {_code(checkout.main)} contains {len(checkout.paths)} discoverable tracked files.", "",
+        f"Local {_plain(checkout.trunk)} at {_code(checkout.revision)} contains {len(checkout.paths)} discoverable tracked files.", "",
         "Source paths below are relative to this repository at that revision. Open them in the checkout or "
         "inspect them with `git show <revision>:<path>`.", "",
     ]
@@ -235,7 +235,7 @@ def _repository_page(repo, checkout, review, discovery):
         _source_paths(lines, heading, [item["path"] for item in discovery[kind] if item["repository"] == repo["id"]])
     _source_paths(lines, "Instructions and skills to review for sharing", migrations)
     lines.extend(("", "## Work in progress", ""))
-    lines.extend(f"- {_code(ref)} at {_code(revision)} is outside local main."
+    lines.extend(f"- {_code(ref)} at {_code(revision)} is outside local {_plain(checkout.trunk)}."
                  for ref, revision in checkout.branches[:40])
     if not checkout.branches:
         lines.append("No unmerged local branches or cached remote branches were found.")
@@ -267,9 +267,9 @@ def _feature(lines, key, rows, checkout, ledger, finding):
     _, _, name = key
     lines.extend(("", f"### {name}"))
     verified = _verified(checkout, rows.get("verification", []))
-    current = verified.get(checkout.main, []) if checkout else []
+    current = verified.get(checkout.revision, []) if checkout else []
     if current:
-        lines.extend(("", f"**Implemented** on local main at {_code(checkout.main)}.", ""))
+        lines.extend(("", f"**Implemented** on local {_plain(checkout.trunk)} at {_code(checkout.revision)}.", ""))
         for row in sorted(current, key=lambda item: (item["behavior"], item["source"])):
             paths = ", ".join(_code(path) for path in row.get("paths", []))
             evidence_link = f" · Sources {paths}" if paths else ""
@@ -277,7 +277,7 @@ def _feature(lines, key, rows, checkout, ledger, finding):
     else:
         lines.extend(("", "**Current implementation unknown.**"))
         if rows.get("verification"):
-            finding("discrepancy", f"{name} lacks matching verified behavior at readable local main. Recheck its revision and source paths.")
+            finding("discrepancy", f"{name} lacks matching verified behavior at the configured working trunk. Recheck its revision and source paths.")
 
     previous = ledger.get(key)
     latest, uncertain = resolve_release(
@@ -295,8 +295,8 @@ def _feature(lines, key, rows, checkout, ledger, finding):
                 if restored in verified:
                     lines.append("The restored revision also has verified behavior for this feature.")
         lines.append(f"Deployment evidence {_plain(latest['source'])}.")
-        if current and latest["revision"] != checkout.main and latest.get("restored_revision") != checkout.main:
-            lines.append(f"The verified main revision {_code(checkout.main)} has no current production confirmation.")
+        if current and latest["revision"] != checkout.revision and latest.get("restored_revision") != checkout.revision:
+            lines.append(f"The verified {_plain(checkout.trunk)} revision {_code(checkout.revision)} has no current production confirmation.")
     elif current and not uncertain:
         lines.extend(("", "**Awaiting release.** No confirmed production release recorded."))
     else:
@@ -319,7 +319,7 @@ def _feature(lines, key, rows, checkout, ledger, finding):
     _notes(lines, "Pull request history", [row for row in prs if row["state"] in {"closed", "merged"}],
            "description", "state")
     for row in sorted(rows.get("discrepancies", []), key=lambda item: (item["description"], item["source"])):
-        if checkout and row["revision"] == checkout.main:
+        if checkout and row["revision"] == checkout.revision:
             message = f"{row['description']} Evidence {row['source']}. Next step {row['recommendation']}"
             lines.extend(("", f"**Discrepancy** · {_plain(message)}"))
             finding("discrepancy", message)
@@ -351,7 +351,7 @@ def _service_map(home, product, members, discovery, lines, finding, warn):
             configured.add((repo, path))
             status = ""
             if (repo, path) not in services:
-                status = " · Project unavailable on current local main"
+                status = " · Project unavailable on the local working trunk"
                 finding("discrepancy", f"Recheck Aspire resource {resource} in {name} against {path}.")
             lines.append(f"- {_code(resource)} · {runtime(service)} · {_plain(members[repo]['name'])} · {_code(path)}{status}")
         edges = [(a, b) for a, refs in sorted(host["references"].items()) for b in sorted(refs)]
@@ -464,13 +464,13 @@ def refresh(home: Path, *, product: str | None = None, documents=None) -> dict:
             if (checkout or _readable_page(wiki, identifier)):
                 lines.append(f"[Technical overview](../repositories/{identifier}.md)")
             if not checkout:
-                lines.append("Local main is unavailable for discovery.")
-                finding("discrepancy", f"Check the local main and binding for {repo['name']}.")
+                lines.append(f"Local {_plain(repo.get('trunk', DEFAULT_TRUNK))} is unavailable for discovery.")
+                finding("discrepancy", f"Check the configured working trunk and binding for {repo['name']}.")
             else:
                 documentation.render(lines, reviews.get((identifier, key)), True, _plain, _code)
                 *_, migrations = source_groups(checkout.paths)
                 for path in migrations:
-                    finding("migration", f"Review {repo['name']} path {path} at {checkout.main} for sharing. Leave it in place until a migration is approved.")
+                    finding("migration", f"Review {repo['name']} path {path} at {checkout.revision} for sharing. Leave it in place until a migration is approved.")
             for (repository, feature), rows in sorted(features.items()):
                 if repository == identifier:
                     _feature(lines, (key, identifier, feature), rows, checkout, ledger, finding)
@@ -505,10 +505,10 @@ def refresh(home: Path, *, product: str | None = None, documents=None) -> dict:
         for key, repo in sorted(repositories.items()):
             name = _plain(repo["name"])
             if key in checkouts or _readable_page(wiki, key):
-                detail = "Code and verification" if key in checkouts else "Local main unavailable"
+                detail = "Code and verification" if key in checkouts else f"Local {_plain(repo.get('trunk', DEFAULT_TRUNK))} unavailable"
                 lines.append(f"- [{name}](repositories/{key}.md) · {detail}")
             else:
-                lines.append(f"- {name} · Local main unavailable")
+                lines.append(f"- {name} · Local {_plain(repo.get('trunk', DEFAULT_TRUNK))} unavailable")
         if not repositories:
             lines.append("No repositories are registered.")
         _write(home, "wiki/README.md", _markdown(*lines), changed, warn)

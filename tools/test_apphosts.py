@@ -171,7 +171,7 @@ class AppHostTests(unittest.TestCase):
             self.run_apphost("propose", settings)
         service["launch"]["args"] = ["server.js"]
         service["kind"] = "python"
-        with self.assertRaisesRegex(ValueError, "found on local main"):
+        with self.assertRaisesRegex(ValueError, "found on the local working trunk"):
             self.run_apphost("propose", settings)
 
     def test_reject_product_leak_stale_sources_and_unmanaged_target(self):

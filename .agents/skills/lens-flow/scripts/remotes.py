@@ -12,7 +12,7 @@ import sys
 from pathlib import Path, PureWindowsPath
 from urllib.parse import urlsplit
 
-from inventory import _fingerprint, _folder, _remote_evidence, discover, inspect_checkout, inspect_path
+from inventory import _fingerprint, _folder, _remote_evidence, discover, inspect_checkout, inspect_path, valid_trunk
 
 
 def git_url(value):
@@ -186,10 +186,13 @@ def _git_environment():
     return env
 
 
-def clone(url, destination):
+def clone(url, destination, *, branch=None):
+    if branch is not None and not valid_trunk(branch):
+        raise ValueError("Use a literal local Git branch name for the working trunk.")
+    options = ["--branch", branch] if branch else []
     try:
         result = subprocess.run(
-            ["git", "-c", "http.followRedirects=false", "clone", "--quiet", "--template=", "--",
+            ["git", "-c", "http.followRedirects=false", "clone", "--quiet", "--template=", *options, "--",
              url, str(destination)], cwd=destination.parent, env=_git_environment(),
             capture_output=True, timeout=180,
         )

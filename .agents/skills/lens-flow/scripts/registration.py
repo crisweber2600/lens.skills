@@ -13,7 +13,7 @@ from contextlib import contextmanager, suppress
 from pathlib import Path
 
 import remotes
-from inventory import inspect_path
+from inventory import DEFAULT_TRUNK, LocalGit, inspect_path, valid_trunk
 
 
 def require(condition, message):
@@ -130,12 +130,14 @@ def read_map(path):
     require(len({label.casefold() for label in products.values()}) == len(products), invalid)
     seen = set()
     for entry in data["repositories"]:
-        require(isinstance(entry, dict) and entry.keys() == {"id", "name", "products"}
+        fields = {"id", "name", "products"}
+        require(isinstance(entry, dict) and entry.keys() in (fields, fields | {"trunk"})
                 and isinstance(entry["id"], str) and entry["id"] and entry["id"] not in seen
                 and isinstance(entry["name"], str) and entry["name"]
                 and isinstance(entry["products"], list)
                 and all(isinstance(key, str) and key in products for key in entry["products"])
-                and len(set(entry["products"])) == len(entry["products"]), invalid)
+                and len(set(entry["products"])) == len(entry["products"])
+                and valid_trunk(entry.get("trunk", DEFAULT_TRUNK)), invalid)
         seen.add(entry["id"])
     return digest(raw), data
 
@@ -176,10 +178,40 @@ def check_inputs(draft, home, allow_uninstalled=False):
             "sources" not in draft and actual.get("legacy") == expected
         ),
                 "The checkout changed after discovery. Review a fresh setup.")
+        check_trunk(draft, relative, checkout_path(draft, relative))
         if relative in installed:
             require(remotes.clone_content(Path(relative)) == installed[relative]["content"],
                     "The cloned checkout changed before verification. Preserve its contents.")
             remotes.clean_clone(Path(relative))
+
+
+def checkout_path(draft, key):
+    return Path(key) if "sources" in draft else Path(draft["folder"]) / key
+
+
+def check_trunk(draft, key, path):
+    choice = draft.get("trunks", {}).get(key, {})
+    cloning = key in draft.get("clones", {})
+    explicit = choice.get("verify", False)
+    if cloning or explicit:
+        branch = choice.get("branch", DEFAULT_TRUNK)
+        try:
+            git = LocalGit(path)
+            if cloning and not explicit and not git.run("for-each-ref", "--count=1"):
+                if git.run("symbolic-ref", "HEAD").rstrip() == ("refs/heads/" + branch).encode():
+                    return  # A genuinely empty clone may have an unborn approved trunk.
+            git.trunk_revision(branch)
+        except (OSError, ValueError, subprocess.TimeoutExpired):
+            raise ValueError(f"The selected working trunk {branch} is unavailable in {key}.") from None
+
+
+def registered_id(candidate, bindings, by_id):
+    for version in (candidate, candidate.get("legacy")):
+        if version:
+            identifier = bindings.get(version["repository"], {}).get("id") or version["remote"]
+            if identifier in by_id:
+                return identifier
+    return candidate["remote"] or bindings.get(candidate["repository"], {}).get("id")
 
 
 def registration(draft, data, bindings):
@@ -190,13 +222,16 @@ def registration(draft, data, bindings):
     for relative, products in draft["selection"].items():
         candidate = draft["candidates"][relative]
         repository = candidate["repository"]
-        repo_id = candidate["remote"] or bindings.get(repository, {}).get("id") or uuid.uuid4().hex
+        repo_id = registered_id(candidate, bindings, by_id) or uuid.uuid4().hex
         require(repo_id not in chosen, "Multiple checkouts match one repository. Choose a single path.")
         path = relative if "sources" in draft else str(Path(draft["folder"]) / relative)
         chosen[repo_id] = {"repository": repository, "path": path}
         if repo_id not in by_id:
             by_id[repo_id] = {"id": repo_id, "name": candidate["name"], "products": []}
             data["repositories"].append(by_id[repo_id])
+        trunk = draft.get("trunks", {}).get(relative, {}).get("branch")
+        if trunk and (trunk != DEFAULT_TRUNK or "trunk" in by_id[repo_id]):
+            by_id[repo_id]["trunk"] = trunk
         links = by_id[repo_id]["products"]
         for product in products:
             label = product.casefold()
@@ -298,6 +333,46 @@ class Registration:
             return {}
         return json.loads(self.bindings.read_bytes(), object_pairs_hook=unique_fields)
 
+    def prepare_trunks(self, draft):
+        current, data = self.base()
+        require(draft["base"] == current, "Stale map. Review the changed selection first.")
+        bindings = self.locations()
+        members = {item["id"]: item for item in data["repositories"]}
+        choices = draft.setdefault("trunks", {})
+        for key in draft["selection"]:
+            if key in choices:
+                continue
+            candidate = draft["candidates"][key]
+            repo = members.get(registered_id(candidate, bindings, members))
+            branches, suggested = [], None
+            cloning = key in draft.get("clones", {})
+            if not cloning:
+                try:
+                    branches, suggested = LocalGit(checkout_path(draft, key)).branch_options()
+                except (OSError, ValueError, subprocess.TimeoutExpired):
+                    pass
+            branch = repo.get("trunk", DEFAULT_TRUNK) if repo is not None else suggested
+            if branch is None and (cloning or not branches):
+                branch = DEFAULT_TRUNK
+            choices[key] = {
+                "branch": branch, "suggested": suggested, "available": branches,
+                "verify": branch in branches or branch not in (None, DEFAULT_TRUNK),
+            }
+
+    def trunk_options(self, draft):
+        return {key: {field: choice[field] for field in ("branch", "suggested", "available")}
+                for key, choice in draft.get("trunks", {}).items() if key in draft["selection"]}
+
+    def set_trunk(self, draft, key, branch):
+        require(key in draft["selection"], "Choose a repository in this setup selection.")
+        require(valid_trunk(branch), "Use a literal local Git branch name for the working trunk.")
+        self.prepare_trunks(draft)
+        choice = draft["trunks"][key]
+        choice.update(branch=branch, verify=True)
+        if key not in draft.get("clones", {}):
+            check_trunk(draft, key, checkout_path(draft, key))
+        self.save(draft)
+
     def restart(self, draft):
         require(draft["status"] == "saving", "There is no interrupted approval to supersede.")
         previous = self.predecessor(draft)
@@ -311,6 +386,8 @@ class Registration:
         store(self.state, draft)
 
     def approve(self, draft):
+        require(all(draft.get("trunks", {}).get(key, {}).get("branch", DEFAULT_TRUNK)
+                    for key in draft["selection"]), "Choose a working trunk for each selected repository.")
         check_inputs(draft, self.home, allow_uninstalled=True)
         base, current = self.base()
         require(base == draft["base"], "Stale map. Review the changed selection first.")
@@ -348,7 +425,12 @@ class Registration:
                 continue
             with tempfile.TemporaryDirectory(prefix=".lens-clone-", dir=path.parent) as staging:
                 checkout = Path(staging) / "checkout"
-                remotes.clone(details["url"], checkout)
+                choice = draft.get("trunks", {}).get(key, {})
+                if choice.get("verify"):
+                    remotes.clone(details["url"], checkout, branch=choice["branch"])
+                else:
+                    remotes.clone(details["url"], checkout)
+                check_trunk(draft, key, checkout)
                 evidence = inspect_path(checkout, final_path=path)
                 require(evidence["remote"] == draft["candidates"][key]["remote"],
                         "The cloned checkout does not match the approved Git URL.")
@@ -392,6 +474,9 @@ class Registration:
         if draft["status"] == "saving":
             locations = self.locations()
             for key, item in draft["write"]["chosen"].items():
+                for identity in list(locations):
+                    if identity != item["repository"] and locations[identity]["id"] == key:
+                        del locations[identity]
                 locations[item["repository"]] = {"id": key, "path": item["path"]}
             store(self.bindings, locations)
             draft["status"] = "saved"
@@ -416,4 +501,6 @@ def revision(draft):
     fields = ("context", "nonce", "folder", "candidates", "selection", "base", "clarified")
     if "sources" in draft:
         fields += ("sources", "roots", "clones")
+    if "trunks" in draft:
+        fields += ("trunks",)
     return digest(encode([draft[field] for field in fields]))

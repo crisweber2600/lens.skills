@@ -4,7 +4,9 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import stat
+import subprocess
 from collections import Counter
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from urllib.parse import urlsplit
@@ -21,6 +23,77 @@ COMPONENT_DIRECTORIES = {
 }
 COLLECTION_DIRECTORIES = {"projects", "repositories", "repos", "src", "workspace", "workspaces"}
 DEPENDENCY_FIELDS = ("dependencies", "devDependencies", "optionalDependencies", "peerDependencies")
+DEFAULT_TRUNK = "main"
+
+
+def valid_trunk(branch):
+    """Accept a literal local branch name, with no ref namespace or revision syntax."""
+    return (isinstance(branch, str) and bool(branch) and branch.isprintable()
+            and not branch.startswith(("-", "refs/")) and branch != "HEAD"
+            and not branch.endswith(".") and ".." not in branch and "@{" not in branch
+            and not any(char.isspace() or char in "~^:?*[\\" for char in branch)
+            and all(part and not part.startswith(".") and not part.endswith(".lock")
+                    for part in branch.split("/")))
+
+
+class LocalGit:
+    def __init__(self, root):
+        self.root = root
+        search = os.pathsep.join(p for p in os.get_exec_path() if Path(p).is_absolute())
+        self.git = shutil.which("git", path=search)
+        if not self.git:
+            raise ValueError("Git is unavailable for local discovery.")
+        self.env = {key: value for key, value in os.environ.items() if not key.upper().startswith("GIT_")}
+        self.env.update({
+            "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull,
+            "GIT_OPTIONAL_LOCKS": "0", "GIT_NO_REPLACE_OBJECTS": "1",
+            "GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": "", "GIT_GRAFT_FILE": os.devnull,
+        })
+        top = self.run("rev-parse", "--show-toplevel").decode("utf-8").rstrip("\r\n")
+        if Path(top).resolve() != root.resolve():
+            raise ValueError("Git did not resolve to the registered checkout.")
+
+    def command(self, *args):
+        return subprocess.run(
+            [self.git, "--no-optional-locks", "--no-pager", "-c", "core.fsmonitor=false", *args],
+            cwd=self.root, env=self.env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            timeout=15, check=False,
+        )
+
+    def run(self, *args):
+        result = self.command(*args)
+        if result.returncode:
+            raise ValueError("A read-only Git discovery command failed.")
+        return result.stdout
+
+    def branch_options(self):
+        refs = self.run("for-each-ref", "--format=%(refname)%09%(objecttype)", "refs/heads/")
+        branches = []
+        for row in refs.splitlines():
+            ref, _, kind = row.partition(b"\t")
+            branch = ref.removeprefix(b"refs/heads/").decode("utf-8", errors="replace")
+            if kind == b"commit" and valid_trunk(branch) and ("refs/heads/" + branch).encode() == ref:
+                branches.append(branch)
+        remote_head = self.command("symbolic-ref", "--quiet", "refs/remotes/origin/HEAD")
+        origin = remote_head.stdout.rstrip(b"\r\n").removeprefix(b"refs/remotes/origin/")
+        suggested = next((branch for branch in branches if branch.encode() == origin), None)
+        if suggested is None:
+            if DEFAULT_TRUNK in branches:
+                suggested = DEFAULT_TRUNK
+            elif len(branches) == 1:
+                suggested = branches[0]
+        return branches, suggested
+
+    def trunk_revision(self, branch):
+        if not valid_trunk(branch):
+            raise ValueError("Use a literal local Git branch name for the working trunk.")
+        ref = "refs/heads/" + branch
+        refs = self.run("for-each-ref", "--format=%(refname)%09%(objecttype)%09%(objectname)", ref)
+        for row in refs.splitlines():
+            name, kind, revision = row.split(b"\t", maxsplit=2)
+            if name == ref.encode() and kind == b"commit" and re.fullmatch(rb"[a-f0-9]{40}|[a-f0-9]{64}", revision):
+                return revision.decode("ascii")
+        raise ValueError("The local working trunk does not identify a readable commit.")
 
 
 def _entry(path: Path, kind: int) -> os.stat_result:

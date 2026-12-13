@@ -11,6 +11,8 @@ REFRESH_SKILL = SKILL.with_name("lens-refresh")
 REFRESH_FILES = ("SKILL.md", "agents/openai.yaml")
 SETUP_HELPERS = ("scripts/inventory.py", "scripts/setup_lens.py", "scripts/registration.py")
 REQUIRED = (
+    "scripts/pr_setup.py", "scripts/pr_providers.py", "scripts/pr_review.py",
+    "scripts/pr_subscriptions.py", "scripts/pr_worker.py", "scripts/release_evidence.py",
     "SKILL.md", "scripts/bundle.py", "scripts/flow.py", "scripts/lens_hooks.py", "scripts/lens_stop.py",
     "scripts/journey.py", "scripts/continuity.py", "scripts/workflow_settings.py",
     "scripts/tickets.py", "references/tickets.md",
@@ -18,7 +20,7 @@ REQUIRED = (
     "scripts/wiki_git.py", "scripts/wiki_evidence.py", "scripts/wiki_documents.py", "scripts/apphosts.py",
     "scripts/polyglot.py", "scripts/aspire_catalog.py", "scripts/aspire_setup.py",
     "references/aspire-integrations.md",
-    "references/proof.md", "references/wiki.md", "references/apphosts.md",
+    "references/pr-review.md", "references/proof.md", "references/wiki.md", "references/apphosts.md",
     "references/brainstorm.md", "references/decide.md", "references/build.md", "references/journey.md",
     "methods/bmad/brainstorming/METHOD.md", "methods/bmad/brainstorming/scripts/ideas.py",
     "methods/bmad/brainstorming/scripts/brain.py", "methods/bmad/brainstorming/scripts/frontmatter.py",

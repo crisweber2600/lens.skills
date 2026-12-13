@@ -1,13 +1,11 @@
 """Read-only Git discovery for the Home Repo wiki."""
 
 import collections
-import os
 import re
-import shutil
 import subprocess
 from pathlib import Path, PurePosixPath
 
-from inventory import _folder, inspect_checkout, inspect_path
+from inventory import DEFAULT_TRUNK, LocalGit, _folder, inspect_checkout, inspect_path
 
 
 REVISION = re.compile(r"(?:[a-f0-9]{40}|[a-f0-9]{64})\Z")
@@ -56,34 +54,17 @@ def public_path(path):
     )
 
 
-class Checkout:
-    def __init__(self, root):
-        self.root = root
-        search = os.pathsep.join(p for p in os.get_exec_path() if Path(p).is_absolute())
-        self.git = shutil.which("git", path=search)
-        if not self.git:
-            raise ValueError("Git is unavailable for local discovery.")
-        self.env = {
-            key: value for key, value in os.environ.items() if not key.upper().startswith("GIT_")
-        }
-        self.env.update({
-            "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull,
-            "GIT_OPTIONAL_LOCKS": "0", "GIT_NO_REPLACE_OBJECTS": "1",
-            "GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": "", "GIT_GRAFT_FILE": os.devnull,
-        })
-        top = self.run("rev-parse", "--show-toplevel").decode("utf-8").rstrip("\r\n")
-        if Path(top).resolve() != root.resolve():
-            raise ValueError("Git did not resolve to the registered checkout.")
-        main = self.run("rev-parse", "--verify", "--end-of-options", "refs/heads/main^{commit}")
-        self.main = main.decode("ascii").strip()
-        if not REVISION.fullmatch(self.main):
-            raise ValueError("The registered checkout has no readable local main.")
+class Checkout(LocalGit):
+    def __init__(self, root, trunk=DEFAULT_TRUNK):
+        super().__init__(root)
+        self.trunk = trunk
+        self.revision = self.trunk_revision(trunk)
         self._blobs = {}
         self._texts = {}
-        self.paths = self._tree(self.main)
-        self._trees = {self.main: self.paths}
+        self.paths = self._tree(self.revision)
+        self._trees = {self.revision: self.paths}
         branches = self.run(
-            "for-each-ref", "--no-merged=" + self.main, "--format=%(refname)%09%(objectname)",
+            "for-each-ref", "--no-merged=" + self.revision, "--format=%(refname)%09%(objectname)",
             "refs/heads", "refs/remotes",
         )
         self.branches = []
@@ -93,24 +74,11 @@ class Checkout:
                 self.branches.append((ref, sha))
         self._ancestors = {}
 
-    def run(self, *args):
-        result = self.command(*args)
-        if result.returncode:
-            raise ValueError("A read-only Git discovery command failed.")
-        return result.stdout
-
-    def command(self, *args):
-        return subprocess.run(
-            [self.git, "--no-optional-locks", "--no-pager", "-c", "core.fsmonitor=false", *args],
-            cwd=self.root, env=self.env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-            timeout=15, check=False,
-        )
-
     def contains(self, revision):
         if revision not in self._ancestors:
             self._ancestors[revision] = (
                 self.command("cat-file", "-t", revision).stdout.rstrip() == b"commit"
-                and self.command("merge-base", "--is-ancestor", revision, self.main).returncode == 0
+                and self.command("merge-base", "--is-ancestor", revision, self.revision).returncode == 0
             )
         return self._ancestors[revision]
 
@@ -126,12 +94,12 @@ class Checkout:
                 path = raw_path.decode("utf-8", errors="replace")
                 if path.encode("utf-8") == raw_path and public_path(path):
                     paths[path] = mode
-                    if revision == self.main and int(size) <= 512 * 1024:
+                    if revision == self.revision and int(size) <= 512 * 1024:
                         self._blobs[path] = oid.decode("ascii")
         return paths
 
     def blob_text(self, path):
-        """Read small, tracked regular files at the captured main, never the worktree."""
+        """Read small, tracked regular files at the captured working trunk, never the worktree."""
         oid = self._blobs.get(path)
         if oid:
             if oid in self._texts:
