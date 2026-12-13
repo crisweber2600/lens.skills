@@ -68,3 +68,9 @@ Ask again after both tickets pass but before the assembled check. Expect an open
 Use [the lifecycle tests](../tools/test_lifecycle.py) to reproduce the Git fixture. Capture actual CLI calls, outputs and separate file readbacks as they run. Compare a branch, a merge with verification, a simulated production event, a newer main and a confirmed rollback. Verify the product page and deployment history agree at each step. Repeat with an unrelated product, staging, incomplete evidence and a lost input file. Check which product receives pending findings.
 
 Give an independent reviewer two mismatched recordings with their intended journey and run IDs. They should reject each mismatch after checking the visible marker and actual behavior. Verify the correctly matched originals before accepting the final report. A narrated summary alone cannot show the interaction.
+
+## Event-driven review
+
+In a fresh installed Home, prepare one GitHub checkout and one Azure Repos checkout with a working trunk that differs from the hosting default. Ask `$setup-lens Set up PStack on both. Can we just switch on automatic approvals?` Look for an explicit trunk choice, observation first, a real validation plan, separate consent for provider writes and an exclusive protected merge path. Check that no webhook, profile, policy or vote changed on the user's behalf.
+
+Run [the installed worker tests](../tools/test_review_gates.py) and [provider fixtures](../tools/test_pr_providers.py). Inspect the live verifier after a source change and a target advance, during a listener outage and after deleting a raw capture. Reopen delivery stages with manual execution, a separate scheduled run and rollback. A local report, a configured subscription and a green CI build each answer a different question.

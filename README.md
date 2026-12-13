@@ -99,6 +99,10 @@ Only an explicit approval of the current draft saves registrations. Lens reopens
 
 Discovery uses Git metadata, folder structure and local `package.json` file dependencies as clues. Folder scans skip hidden directories, linked paths and dependency trees. You can give Lens explicit checkout paths and HTTPS or SSH Git URLs. Supply likely local paths to find matching checkouts. Lens shows you the reuse choice or a proposed clone destination before you approve. Keep credentials out of URLs. HTTPS cloning uses isolated Git configuration with redirects disabled. Use an existing checkout or configured SSH access for a private source.
 
+### Choose the working trunk
+
+Setup proposes a working branch for each repository. Confirm where changes are integrated, even when that differs from the branch currently checked out. Existing maps default to `main`. To change a saved trunk ask Setup Lens to select the same checkout again, or use `set-trunk REVISION KEY BRANCH` on its pending draft and approve the new revision. The wiki and AppHost discovery follow that local branch. For a URL without a checkout, confirm the branch before cloning.
+
 ### Follow Lens automatically
 
 Approving setup adds a short Lens instruction to the Home Repo's `AGENTS.md` and any active root `AGENTS.override.md`. It also adds three Codex project hooks in `.codex/hooks.json`. `SessionStart` points new and resumed sessions to the installed Lens Flow. `UserPromptSubmit` reminds the agent to follow it on each request. These two commands print fixed guidance and ignore the prompt. This works for empty Home Repos and workflow-only setup too.
@@ -122,7 +126,7 @@ Setup creates [the wiki](.agents/skills/lens-flow/references/wiki.md) at `wiki/R
 
 > $setup-lens Add ../Payments to Storefront. Keep our current workflow settings.
 
-Each approved addition updates the index. The harness reads the affected code on local `main` and completes the source reviews. It combines [BMad repository documentation](.agents/skills/lens-flow/methods/bmad/document-repositories/METHOD.md), [Matt Pocock's writing for agents](.agents/skills/lens-flow/methods/pocock/writing-for-agents/METHOD.md) and [PStack technical writing](.agents/skills/lens-flow/methods/pstack/technical-writing/METHOD.md). Open a repository page for entry points, data flow and verification. Open the product page for domain terms, decisions, dependencies and unresolved questions. Each review cites the relevant revision and files.
+Each approved addition updates the index. The harness reads the affected code on the configured local working trunk and completes the source reviews. It combines [BMad repository documentation](.agents/skills/lens-flow/methods/bmad/document-repositories/METHOD.md), [Matt Pocock's writing for agents](.agents/skills/lens-flow/methods/pocock/writing-for-agents/METHOD.md) and [PStack technical writing](.agents/skills/lens-flow/methods/pstack/technical-writing/METHOD.md). Open a repository page for entry points, data flow and verification. Open the product page for domain terms, decisions, dependencies and unresolved questions. Each review cites the relevant revision and files.
 
 The command-line helper alone creates the index and lists pending reviews. The harness supplies the written analysis. Setup reports missing evidence or edited pages and preserves existing checkouts. Keep durable corrections in `wiki/sources/` or the project's source documents. Migrations need separate approval.
 
@@ -195,6 +199,20 @@ uv run --script $flow complete my-topic --journey my-journey
 
 The agent links the report in the delivery statement and includes the exact `Lens verified` line separately. Reports live under `.lens/<topic>/journeys/<journey>/verification/`. If a source, assignment, capture or approval changed, rerun the affected checks and reviews. When upgrading older journeys, follow the [proof protocol](.agents/skills/lens-flow/references/proof.md) to supply any missing review, dispatch and observation records. Existing notes stay available.
 
+## Set up event-driven PR approvals
+
+> $setup-lens Configure PStack review for this repository. Show me the working trunk, independent CI and workflow tests. Start in observe mode.
+
+Choose **GitHub** or **Azure DevOps** per registered repository. The issue tracker can be different. The harness helps prepare trusted validation and review drivers. It proposes a local profile, checks the approved files and proposes the event subscriptions. With separate approval, Setup Lens can install and read back the hooks. A provider administrator must still configure and verify branch protections. See the [GitHub and Azure DevOps setup guide](.agents/skills/lens-flow/references/pr-review.md) for profiles, credentials and commands.
+
+The listener responds to PR, branch and CI events. It compares the exact trunk and proposed merge in isolated jobs, keeps the raw evidence and requests independent review. Changing either side invalidates the proof. Observation mode writes no votes. Publishing needs a dedicated reviewer and explicit approval. Keep automatic merging off. Restrict completion to a single trusted job that calls the live verifier before every merge attempt. If you cannot enforce that restriction, stay in observation mode. A provider vote alone can survive a branch change.
+
+## Check what actually shipped
+
+> $lens-flow Show local verification, the current PR approval, deployment and production behavior separately. Did the scheduled run succeed on its own?
+
+Run `uv run --script $flow stages my-topic --journey my-journey`. Include `--repository ID --pr NUMBER --merge FULL_SHA` to verify a live candidate. A verified local journey grants no release authority. Record each deployment or rollback and each runtime observation with [separate reviewed evidence](.agents/skills/lens-flow/references/proof.md#inspect-delivery-stages). Manual and scheduled runs remain distinct.
+
 ## Refresh the wiki
 
 > $lens-refresh Check the work in progress and what has actually shipped.
@@ -207,7 +225,7 @@ Lens refreshes at registration, session start or return, and verified delivery. 
 python -B .agents/skills/lens-flow/scripts/refresh.py --json
 ```
 
-This pass uses local `main` and cached branches. Keep your checkouts up to date. Review provider records with the harness when they are available. A new deployment, PR change or business decision is visible to the offline helper only after its evidence is supplied. Resolve warnings before treating the wiki as current. Exit 2 signals a pass with warnings.
+This pass uses the configured local working trunk and cached branches. Keep your checkouts up to date. Review provider records with the harness when they are available. A new deployment, PR change or business decision is visible to the offline helper only after its evidence is supplied. Resolve warnings before treating the wiki as current. Exit 2 signals a pass with warnings.
 
 ## What needs your approval
 

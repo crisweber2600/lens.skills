@@ -37,6 +37,9 @@
 | Separate receipts from independent review | A successful process can still fail to save data. Compare the actual stdout, independent readback and recording. The newest started check owns the current result even if an older command completes later. |
 | Recheck evidence at delivery | Combining review decisions preserves the ticket assignments, independent reviews and assembled verification. Completion reopens current evidence so a changed capture invalidates earlier acceptance. A trusted Stop hook can request a correction when it spots an unsupported claim. |
 | Use private workspaces for local state | Local ignore rules keep records out of normal Git adds. Filesystem access and authentication remain with the host. Coordinate changes to a single topic and use separate checkouts for different users. |
+| Confirm the working trunk per repository | Discover the branch during setup. Use it consistently for source documentation, AppHost discovery and pull requests. Older maps retain `main`. |
+| Separate observation, subscription and vote permission | Use event delivery, trusted CI, a tested merge against its baseline and independent review. Active approval requires an exclusive merger that verifies the exact pair live. No worker can merge. |
+| Keep production outcomes separate | The journey report proves the approved local scope. Inspect PR approval, deployment and each runtime trigger independently. A rollback clears current runtime confirmation. |
 | Keep deployment evidence provider-neutral | No hosted service or background process is installed. A scheduled offline run refreshes existing evidence. Provider queries need a configured harness with appropriate access. |
 
 The delegation to make these decisions applies to developing Lens in this workspace. It grants no authority to approve future users' journeys or to publish, deploy, migrate or register their repositories.
