@@ -72,7 +72,8 @@ def validate(home, item, profile):
                 and merger.lower() != profile["reviewer"].lower(),
                 "Identify the sole permitted merger that runs the live verifier for every attempt.")
     worker = {name: digest(Path(__file__).with_name(name).read_bytes()) for name in (
-        "pr_worker.py", "pr_providers.py", "pr_review.py", "pr_setup.py", "registration.py")}
+        "pr_worker.py", "pr_providers.py", "pr_review.py", "pr_setup.py",
+        "registration.py", "inventory.py", "remotes.py", "workflow_settings.py", "bundle.py")}
     config = dict(profile, trunk=item.get("trunk", "main"), worker=worker)
     try:
         Provider(config, "validation-only")

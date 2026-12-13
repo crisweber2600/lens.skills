@@ -1,7 +1,6 @@
 """Contract tests for opt-in subscription setup through fixture REST transports."""
 
 from copy import deepcopy
-import os
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
@@ -81,11 +80,12 @@ class Remote:
 
 class SetupSubscriptionsTests(unittest.TestCase):
     def setUp(self):
-        self.enterContext(patch.dict(os.environ, {
+        self.credentials = {
             "LENS_REVIEW_TOKEN": "not-a-real-review-token",
             "LENS_HOOK_ADMIN_TOKEN": ADMIN,
             "LENS_WEBHOOK_SECRET": SECRET,
-        }))
+        }
+        self.enterContext(patch("pr_subscriptions.os", SimpleNamespace(environ=self.credentials)))
         folder = TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.folder = Path(folder.name).resolve()
@@ -215,7 +215,7 @@ class SetupSubscriptionsTests(unittest.TestCase):
     def test_admin_token_must_be_distinct_before_provider_access(self):
         remote = self.use_provider(True)
         revision = self.plan()
-        with patch.dict(os.environ, {"LENS_HOOK_ADMIN_TOKEN": SECRET}):
+        with patch.dict(self.credentials, {"LENS_HOOK_ADMIN_TOKEN": SECRET}):
             with self.assertRaisesRegex(ValueError, "separate LENS_HOOK_ADMIN_TOKEN"):
                 self.command("install", revision=revision)
         self.assertFalse(remote.calls)

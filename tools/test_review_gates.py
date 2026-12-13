@@ -334,7 +334,10 @@ class GateTest(unittest.TestCase):
                        dict(token="not-a-secret"),dict(review="validate.py"),dict(checks=[])):
             self.cli("setup_lens.py","pr-propose",self.key,"-",data=dict(self.settings,**change),fails=True)
         self.assertEqual(self.setup("pr-verify",self.key)["revision"],self.revision)
-
+        dependency = self.home / SCRIPTS / "inventory.py"
+        dependency.write_bytes(dependency.read_bytes() + b"\n")
+        reason = self.cli("setup_lens.py","pr-verify",self.key,fails=True)
+        self.assertIn("worker or trusted driver changed", reason)
 
     def test_runtime_proof_is_scoped_to_a_deployment_and_trigger(self):
         def flow(action,*args, fails=False):
@@ -388,6 +391,7 @@ class GateTest(unittest.TestCase):
         self.assertEqual(reopened["local"],"open")
         self.assertEqual(reopened["pullRequest"],"unchecked")
         record("revert","rollback","second")
+        record("reuse-after-rollback","runtime","second",trigger="manual",run="overnight",fail=True)
         self.assertEqual(flow("stages",*scope)["production"],"unconfirmed")
         (j/"evidence/on-demand.json").write_text("changed",encoding="utf8")
         flow("stages",*scope,fails=True)

@@ -91,7 +91,7 @@ def history(folder, events):
             require(all(row[k] == deployment[k] for k in ("repository", "target")),
                     "This journey tracks a different deployment target.")
         if row["kind"] == "runtime":
-            run = (row["deployment"], row["run"].strip().casefold())
+            run = row["run"].strip().casefold()
             require(run not in runs, "A runtime execution can attest only one trigger and outcome.")
             runs.add(run)
             require(deployment and all(row[k] == deployment[k] for k in ("revision", "deployment")),
