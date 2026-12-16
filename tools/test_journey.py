@@ -54,10 +54,12 @@ class Snapshot(unittest.TestCase):
         self.enterContext(patch.object(sys, "path", [str(FLOW.parent), *sys.path]))
         import journey
         folder = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
-        source = folder / "prototype.md"
+        (folder / "prototype.md").write_text("Trial", encoding="utf-8")
+        source = folder / "prototype/sample.bin"
+        source.parent.mkdir()
         source.write_bytes(b"approved prototype")
         revision = journey.snapshot(folder, required=False, save=False)
-        saved = folder / "snapshots" / revision / source.name
+        archive = folder / "snapshots" / revision
         original = Path.open
 
         class Interrupted(io.BytesIO):
@@ -80,9 +82,36 @@ class Snapshot(unittest.TestCase):
 
             with patch.object(Path, "open", changed), self.assertRaises(error):
                 journey.snapshot(folder, required=False)
-            self.assertFalse(saved.exists())
-        self.assertEqual(revision, journey.snapshot(folder, required=False))
-        self.assertEqual(saved.read_bytes(), source.read_bytes())
+            self.assertFalse(archive.exists())
+            self.assertEqual(list(archive.parent.iterdir()), [])
+        with patch.object(journey.os, "link", side_effect=OSError("hard links unavailable")):
+            self.assertEqual(revision, journey.snapshot(folder, required=False))
+        self.assertEqual((archive / "prototype/sample.bin").read_bytes(), source.read_bytes())
+
+    def test_concurrent_snapshots_must_match_and_never_replace_a_published_copy(self):
+        self.enterContext(patch.object(sys, "path", [str(FLOW.parent), *sys.path]))
+        import journey
+        for other in (b"original", b"different"):
+            folder = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+            (folder / "prototype.md").write_bytes(b"original")
+            revision = journey.snapshot(folder, required=False, save=False)
+            archive = folder / "snapshots" / revision
+            rename = journey.os.rename
+
+            def publish_first(source, target):
+                self.assertEqual(target, archive)
+                archive.mkdir()
+                (archive / "prototype.md").write_bytes(other)
+                rename(source, target)
+
+            with patch.object(journey.os, "rename", publish_first):
+                if other == b"original":
+                    self.assertEqual(journey.snapshot(folder, required=False), revision)
+                else:
+                    with self.assertRaisesRegex(ValueError, "Saved prototype differs"):
+                        journey.snapshot(folder, required=False)
+            self.assertEqual((archive / "prototype.md").read_bytes(), other)
+            self.assertEqual(list(archive.parent.iterdir()), [archive])
 
 
 class Journey(unittest.TestCase):
@@ -247,6 +276,10 @@ class Journey(unittest.TestCase):
         self.assertEqual((folder / "checkpoint.json").read_bytes(), pointer)
         self.assertEqual(archived.read_bytes(), sample[:-1])
         self.assertIn("Saved prototype changed.", self.command("restore", *scope, fails=True))
+        archived.unlink()
+        self.assertIn("Saved prototype differs.", self.command("checkpoint", *checkpoint, fails=True))
+        self.assertFalse(archived.exists())
+        self.assertEqual((folder / "checkpoint.json").read_bytes(), pointer)
 
     def test_continuity(self):
         folder = self.prepare()

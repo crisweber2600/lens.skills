@@ -10,7 +10,7 @@ import uuid
 
 from continuity import ancestors, identity, key, progress, stamp
 from proof import file_at, relative_components
-from registration import local, move_new, private_dir, read_map, require, store
+from registration import local, private_dir, read_map, require, store
 import tickets
 
 
@@ -30,20 +30,27 @@ def content(folder, name):
     return text
 
 
-def _save_snapshot_file(source, target, expected, staging):
-    """Only publish a complete, matching file. A failed copy must not block a retry."""
-    fd, name = tempfile.mkstemp(dir=staging)
-    temporary = Path(name)
-    try:
-        digest = hashlib.sha256()
-        with os.fdopen(fd, "wb") as output, source.open("rb") as original:
-            while block := original.read(1024 * 1024):
-                digest.update(block)
-                output.write(block)
-        require(digest.hexdigest() == expected, "Prototype changed while saving. Retry the snapshot.")
-        move_new(temporary, local(target))
-    finally:
-        temporary.unlink(missing_ok=True)
+def _publish_snapshot(archive, files, hashes):
+    """Publish one nonempty directory so readers never see a partially copied revision."""
+    with tempfile.TemporaryDirectory(dir=archive.parent) as temporary:
+        staged = private_dir(Path(temporary), "contents")
+        for name, source in files.items():
+            parent = staged
+            for part in Path(name).parts[:-1]:
+                parent = private_dir(parent, part)
+            target = local(staged / name)
+            digest = hashlib.sha256()
+            with source.open("rb") as original, target.open("xb") as output:
+                while block := original.read(1024 * 1024):
+                    digest.update(block)
+                    output.write(block)
+            require(digest.hexdigest() == hashes[name], "Prototype changed while saving. Retry the snapshot.")
+        try:
+            os.rename(staged, archive)
+        except OSError:
+            # A concurrent publisher may have won. The caller checks its entire revision.
+            if not local(archive).is_dir():
+                raise
 
 
 def snapshot(folder, *, required=True, save=True):
@@ -72,15 +79,10 @@ def snapshot(folder, *, required=True, save=True):
     revision = key(hashes)
     if save:
         snapshots = private_dir(folder, "snapshots")
-        archive = private_dir(snapshots, revision)
-        for name, source in files.items():
-            parent = archive
-            for part in Path(name).parts[:-1]:
-                parent = private_dir(parent, part)
-            target = local(archive / name)
-            if not target.exists():
-                _save_snapshot_file(source, target, hashes[name], snapshots)
-        require(snapshot(archive, required=required, save=False) == revision,
+        archive = local(snapshots / revision)
+        if not archive.exists():
+            _publish_snapshot(archive, files, hashes)
+        require(local(archive).is_dir() and snapshot(archive, required=False, save=False) == revision,
                 "Saved prototype differs. Preserve and inspect it.")
     return revision
 
