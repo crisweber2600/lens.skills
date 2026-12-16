@@ -159,7 +159,7 @@ class ProofTest(unittest.TestCase):
         with patch.object(proof, "write", interrupt):
             with self.assertRaisesRegex(OSError, "simulated interruption"):
                 self.command("finish", name)
-        with self.assertRaises(FileNotFoundError):
+        with self.assertRaisesRegex(FileNotFoundError, "independent review"):
             self.command("report")
         review["checks"]["boundary"]["finding"] = "Reviewed exact rejection and unchanged map."
         self.assertTrue(self.command("finish", self.manifest(name, review))[0])

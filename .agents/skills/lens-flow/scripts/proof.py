@@ -81,7 +81,7 @@ def required_record(folder, name, missing):
     try:
         return read_json(file_at(folder, name))
     except FileNotFoundError:
-        raise ValueError(missing) from None
+        raise FileNotFoundError(missing) from None
 
 
 def write(folder, name, data):
