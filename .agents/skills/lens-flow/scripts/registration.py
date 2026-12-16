@@ -16,9 +16,17 @@ import remotes
 from inventory import DEFAULT_TRUNK, LocalGit, inspect_path, valid_trunk
 
 
+DEVIN_GUIDANCE = "For Devin, Lens adds instructions to AGENTS.md and leaves project hooks unchanged."
+
+
 def require(condition, message):
     if not condition:
         raise ValueError(message)
+
+
+def require_harness(draft, harness):
+    expected = draft.get("harness", "codex")
+    require(expected == harness, f"This draft uses the {expected} harness. Retry with --harness {expected}.")
 
 
 def digest(value):
@@ -506,4 +514,6 @@ def revision(draft):
         fields += ("sources", "roots", "clones")
     if "trunks" in draft:
         fields += ("trunks",)
+    if "harness" in draft:
+        fields += ("harness",)
     return digest(encode([draft[field] for field in fields]))

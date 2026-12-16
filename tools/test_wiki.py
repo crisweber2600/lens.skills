@@ -282,6 +282,22 @@ class WikiTest(unittest.TestCase):
         self.assertIn("Setup Lens:", result.stderr)
         self.assertNotIn("Traceback", result.stderr)
 
+    def test_devin_service_proposal_explains_how_to_defer_aspire(self):
+        self.commit("service", {"main.py": "from http.server import HTTPServer"})
+        setup = ("setup_lens.py", "--harness", "devin")
+        draft = self.cli(*setup, "scan", str(self.root))
+        selected = self.cli(*setup, "select", draft["revision"], json.dumps({"service": ["Trial"]}))
+        self.assertIn("--skip-aspire", selected["message"])
+        result = self.cli(*setup, "--skip-aspire", "approve", selected["revision"])
+        self.assertEqual(result["aspire"], {"status": "deferred"})
+        self.assertEqual(result["wiki"]["status"], "indexed")
+        # An empty addition still refreshes all registered services in this Home.
+        empty = self.cli(*setup, "empty")
+        self.assertIn("--skip-aspire", empty["message"])
+        again = self.cli(*setup, "--skip-aspire", "approve", empty["revision"])
+        self.assertEqual(again["aspire"], {"status": "deferred"})
+        self.assertFalse((self.home / ".codex").exists())
+
     def test_automatic_aspire_failure_keeps_the_map_and_is_recoverable(self):
         self.commit("service", {"main.py": "from http.server import HTTPServer"})
         draft = self.cli("setup_lens.py", "scan", str(self.root))

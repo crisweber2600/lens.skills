@@ -36,6 +36,61 @@ class LensHooksTest(unittest.TestCase):
         self.assertEqual(result["status"], expected, result)
         return result["warnings"]
 
+    def test_devin_uses_only_shared_instructions_in_an_existing_project(self):
+        self.hooks.parent.mkdir()
+        self.hooks.write_bytes(b"{unfinished")
+        self.override.write_bytes(b"Existing override")
+        self.guide.write_bytes(b"# Project\n")
+        with locked(self.home, "setup"):
+            result = lens_hooks.project_hooks(self.home, install=True, harness="devin")
+        self.assertEqual(result["status"], "configured")
+        self.assertEqual(result["file"], "AGENTS.md")
+        self.assertEqual(result["events"], [])
+        self.assertIn("flow complete", result["verification"])
+        self.assertNotIn("trust", result)
+        self.assertEqual(lens_hooks.project_hooks(self.home, harness="devin"), result)
+        self.assertEqual(self.hooks.read_bytes(), b"{unfinished")
+        self.assertEqual(self.override.read_bytes(), b"Existing override")
+        self.assertFalse((self.home / ".devin").exists())
+        original = self.guide.read_bytes()
+        self.assertTrue(original.startswith(b"# Project\n"))
+        self.assertEqual(lens_hooks.instructions(original), original)
+        self.guide.write_bytes(original.replace(b"## Lens Flow", b"## My edits"))
+        with locked(self.home, "setup"):
+            retry = lens_hooks.project_hooks(self.home, install=True, harness="devin")
+        self.assertEqual(retry["status"], "incomplete")
+        self.assertIn(b"## My edits", self.guide.read_bytes())
+
+    def test_devin_checks_the_last_marker_byte_including_bom_and_crlf(self):
+        prefix = b"\xef\xbb\xbf" + "Notes é\r\n".encode()
+        block = lens_hooks.BLOCK.replace("\n", "\r\n").encode()
+        original = prefix + b"x" * (16384 - len(prefix) - 4 - len(block))
+        self.guide.write_bytes(original)
+        with locked(self.home, "setup"):
+            result = lens_hooks.project_hooks(self.home, install=True, harness="devin")
+        self.assertEqual(result["status"], "configured")
+        saved = self.guide.read_bytes()
+        self.assertEqual(saved, original + b"\r\n\r\n" + block + b"\r\n")
+        too_long = saved.replace(b"Notes", b"Notes!")
+        self.guide.write_bytes(too_long)
+        check = lens_hooks.project_hooks(self.home, harness="devin")
+        self.assertEqual(check["status"], "incomplete")
+        self.assertIn("truncated", check["warnings"][0])
+        self.assertEqual(self.guide.read_bytes(), too_long)
+        self.assertFalse(self.hooks.parent.exists())
+
+    def test_devin_rejects_global_settings_before_taking_a_write_lock(self):
+        env = dict(os.environ, HOME=str(self.root), USERPROFILE=str(self.root),
+                   XDG_CONFIG_HOME=str(self.root / "config"), APPDATA=str(self.root / "roaming"))
+        for directory in (self.root, self.root / ".devin", self.root / "config/devin", self.root / "roaming/devin"):
+            directory.mkdir(parents=True, exist_ok=True)
+            result = subprocess.run([sys.executable, "-B", SCRIPTS / "setup_lens.py", "--harness", "devin",
+                                     "hooks-install"], cwd=directory, env=env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertIn("profile", result.stderr)
+            self.assertFalse((directory / ".lens").exists())
+            self.assertFalse((directory / "AGENTS.md").exists())
+
     def test_workflow_only_approval_and_repair(self):
         def setup(*args):
             process = subprocess.run([sys.executable, "-B", SCRIPTS / "setup_lens.py", *args],

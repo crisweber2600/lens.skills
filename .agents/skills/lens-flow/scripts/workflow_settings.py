@@ -6,8 +6,8 @@ import uuid
 from pathlib import PurePosixPath, PureWindowsPath
 from urllib.parse import urlsplit
 
-from registration import (digest, encode, finish_move, local, move_new, read_map,
-                          require, stage_map, store, unique_fields)
+from registration import (DEVIN_GUIDANCE, digest, encode, finish_move, local, move_new, read_map,
+                          require, require_harness, stage_map, store, unique_fields)
 
 
 FILENAME = "lens-workflow.json"
@@ -189,6 +189,8 @@ def revision(draft):
     material = [draft["context"], draft["nonce"], draft["settings"], draft["map"]]
     if "products" in draft:
         material.append(draft["products"])
+    if "harness" in draft:
+        material.append(draft["harness"])
     return digest(encode(material))
 
 
@@ -207,7 +209,7 @@ def check_saved_products(home, draft):
             "Saved workflow product identity changed. Review the affected overrides.")
 
 
-def setup_workflow(manager, action, settings=None, approved=None):
+def setup_workflow(manager, action, settings=None, approved=None, *, harness="codex"):
     """Run within the setup writer lock. Existing shared settings are read-only."""
     state = manager.folder / "workflow.json"
     target = manager.home / FILENAME
@@ -217,6 +219,8 @@ def setup_workflow(manager, action, settings=None, approved=None):
         require(draft["context"] == manager.context and draft["revision"] == revision(draft),
                 "Stale workflow context. Review the current project settings.")
         validate(draft["settings"])
+        if action in ("workflow-approve", "workflow-resume", "workflow-verify"):
+            require_harness(draft, harness)
 
     if action == "workflow-approve":
         require(draft and approved == draft["revision"] and draft["status"] == "pending",
@@ -246,8 +250,11 @@ def setup_workflow(manager, action, settings=None, approved=None):
             store(state, draft)
         else:
             require(action == "workflow-show", "Resume the interrupted workflow save first.")
-            return {"status": "saving", "file": FILENAME, "revision": draft["revision"],
-                    "settings": draft["settings"]}
+            result = {"status": "saving", "file": FILENAME, "revision": draft["revision"],
+                      "settings": draft["settings"]}
+            if draft.get("harness") == "devin":
+                result.update(harness="devin", message="Continue with --harness devin workflow-resume.")
+            return result
 
     current, _ = read_settings(manager.home)
     if action == "workflow-propose":
@@ -256,10 +263,13 @@ def setup_workflow(manager, action, settings=None, approved=None):
         if current is not None:
             require(settings == current, f"{FILENAME} already exists. Preserve the current file.")
         elif (not draft or draft["status"] != "pending" or draft["settings"] != settings
-              or draft["map"] != map_fingerprint or "products" not in draft):
+              or draft["map"] != map_fingerprint or "products" not in draft
+              or draft.get("harness", "codex") != harness):
             draft = {"context": manager.context, "nonce": uuid.uuid4().hex,
                      "settings": settings, "status": "pending", "map": map_fingerprint,
                      "products": identities}
+            if harness == "devin":
+                draft["harness"] = harness
             draft["revision"] = revision(draft)
             store(state, draft)
 
@@ -280,5 +290,8 @@ def setup_workflow(manager, action, settings=None, approved=None):
         if status == "pending" and draft["map"] is not None:
             if read_map(manager.home / "lens-repositories.json")[0] != draft["map"]:
                 status = "changed"
-        return {"status": status, "file": FILENAME, "revision": draft["revision"], "settings": draft["settings"]}
+        result = {"status": status, "file": FILENAME, "revision": draft["revision"], "settings": draft["settings"]}
+        if status == "pending" and draft.get("harness") == "devin":
+            result.update(harness="devin", message=DEVIN_GUIDANCE)
+        return result
     return {"status": "unconfigured", "file": FILENAME}

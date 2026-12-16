@@ -91,6 +91,39 @@ class RegistrationTest(unittest.TestCase):
         self.git(self.root, "init", "-q", "source")
         return self.command("scan", str(self.root / "source"))["revision"]
 
+    def test_devin_registration_binds_edits_and_saved_retries(self):
+        devin = ("--harness", "devin")
+        skill = self.home / ".agents/skills/lens-flow/SKILL.md"
+        skill.parent.mkdir(parents=True)
+        skill.write_bytes((SCRIPTS.parent / "SKILL.md").read_bytes())
+        proposal = self.command(*devin, "empty")
+        revision = proposal["revision"]
+        self.assertEqual(proposal["harness"], "devin")
+        self.assertIn("AGENTS.md", proposal["message"])
+        state, = (self.home / ".lens").rglob("draft.json")
+        pending = state.read_bytes()
+        for action in (("select", revision, "{}"), ("clarify", revision),
+                       ("set-trunk", revision, ".", "main"), ("approve", revision)):
+            self.assertIn("harness", self.command(*action, code=1).lower())
+            self.assertEqual(state.read_bytes(), pending)
+            self.assertFalse(self.map.exists())
+        damaged = json.loads(pending)
+        self.assertEqual(damaged.pop("harness"), "devin")
+        state.write_text(json.dumps(damaged), encoding="utf-8")
+        self.assertIn("Stale or modified", self.command("approve", revision, code=1))
+        self.assertFalse(self.map.exists())
+        state.write_bytes(pending)
+        self.command(*devin, "approve", revision, fault="before", code=81)
+        interrupted = self.command("show")
+        self.assertEqual(interrupted["harness"], "devin")
+        self.assertIn("--harness devin resume", interrupted["message"])
+        hooks = self.command(*devin, "resume")["hooks"]
+        self.assertEqual((hooks["harness"], hooks["status"]), ("devin", "configured"), hooks)
+        saved = {path: path.read_bytes() for path in (state, self.map, self.home / "AGENTS.md")}
+        self.assertIn("harness", self.command("resume", code=1).lower())
+        self.assertEqual({path: path.read_bytes() for path in saved}, saved)
+        self.assertFalse((self.home / ".codex").exists())
+
     @unittest.skipUnless(os.name == "nt", "requires Windows drive paths")
     def test_deep_private_stages_publish_to_the_original_home(self):
         # Keep the actor directory and shared setup paths below MAX_PATH.
