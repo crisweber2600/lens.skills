@@ -92,9 +92,19 @@ def restore(folder, sources, revision=None, summary=False, *, decode_plan=yaml.s
     differences = []
     if record.get("context") != context(folder, decode_plan):
         differences.append("decisions or scope")
-    for name, expected in record["sources"].items():
+    saved_sources = record["sources"]
+    registered = [name for name in saved_sources if name.startswith("repo:")]
+    current = {}
+    if len(registered) > 1:
         try:
-            if sources(folder, [name])[name] == expected:
+            current = sources(folder, registered)
+        except (OSError, ValueError, KeyError):
+            # Retry independently for precise differences when the batch fails.
+            pass
+    for name, expected in saved_sources.items():
+        try:
+            actual = current[name] if name in current else sources(folder, [name])[name]
+            if actual == expected:
                 continue
         except (OSError, ValueError, KeyError):
             pass

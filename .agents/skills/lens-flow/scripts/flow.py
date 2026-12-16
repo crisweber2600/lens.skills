@@ -189,11 +189,13 @@ def checkout_for(folder, root, key):
         record = json.loads(binding.read_bytes())
         require(record["home"] == str(root) and record["topic"] == topic.name and
                 record["product"] in repo["products"], "Repository does not belong to this product.")
+        product = record["product"]
     else:
         require(len(data["products"]) == 1, "Bind the topic to its product first.")
+        product = next(iter(data["products"]))
     matches = _bindings(root, lambda warning: None).get(key, [])
     require(len(matches) == 1, "Resolve this repository's local binding through Setup Lens.")
-    return discover_checkout(*matches[0])
+    return product, matches[0], discover_checkout(*matches[0])
 
 
 def sibling_worktree(root, name, sibling):
@@ -223,6 +225,8 @@ def sources(folder, paths):
     root = Path.cwd().resolve()
     result = {}
     worktrees = {}
+    checkouts = {}
+    reused = set()
     for name in paths:
         anchor = root
         if name.startswith("worktree:"):
@@ -233,7 +237,11 @@ def sources(folder, paths):
             file = anchor.joinpath(*proof.relative_components(relative))
         elif name.startswith("repo:"):
             _, key, relative = name.split(":", 2)
-            anchor = checkout_for(folder, root, key)
+            if key in checkouts:
+                reused.add(key)
+            else:
+                checkouts[key] = checkout_for(folder, root, key)
+            _, _, anchor = checkouts[key]
             file = anchor.joinpath(*proof.relative_components(relative))
         else:
             file = root / name
@@ -250,6 +258,10 @@ def sources(folder, paths):
         require(local(file).is_file(), f"Expected a project source file: {name}")
         with file.open("rb") as stream:
             result[name] = hashlib.file_digest(stream, "sha256").hexdigest()
+    for key in reused:
+        # A matching path alone cannot establish the same product and repository identity.
+        require(checkout_for(folder, root, key) == checkouts[key],
+                "The product or repository binding changed while reading watched sources.")
     return result
 
 
