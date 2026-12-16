@@ -4,6 +4,7 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import shutil
 import uuid
 
 from continuity import ancestors, identity, key, progress, stamp
@@ -60,8 +61,8 @@ def snapshot(folder, *, required=True, save=True):
                 parent = private_dir(parent, part)
             target = local(archive / name)
             if not target.exists():
-                with target.open("xb") as stream:
-                    stream.write(source.read_bytes())
+                with target.open("xb") as stream, source.open("rb") as original:
+                    shutil.copyfileobj(original, stream)
         require(snapshot(archive, required=required, save=False) == revision,
                 "Saved prototype differs. Preserve and inspect it.")
     return revision
@@ -140,10 +141,11 @@ def stage_inputs(folder, plan, stage, previous, validate):
                 re.search(r"-->|==>|-\.->", logic), "Show the business flow in a Mermaid flowchart.")
         bdd = content(folder, "scenarios.feature")
         require(re.search(r"(?m)^\s*Feature: .+", bdd), "Include the approved BDD feature.")
+        lines = [line.strip() for line in bdd.splitlines()]
+        scenarios = {tuple(lines[i:i + 4]) for i, line in enumerate(lines) if line.startswith("Scenario: ")}
         for name, example in plan["examples"].items():
-            expected = [f"{k.title()} {example[k]}" for k in ("given", "when", "then")]
-            lines = [line.strip() for line in bdd.splitlines()]
-            require(any(lines[i:i+4] == [f"Scenario: {name}", *expected] for i in range(len(lines))),
+            expected = (f"Scenario: {name}", *(f"{k.title()} {example[k]}" for k in ("given", "when", "then")))
+            require(expected in scenarios,
                     f"Use the reviewed Given, When and Then in Scenario: {name}.")
         payload.update(prototype=snapshot(folder, save=False), plan=plan)
     elif stage == "architecture":

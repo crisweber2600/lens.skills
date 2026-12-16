@@ -170,6 +170,43 @@ class Journey(unittest.TestCase):
         self.assertEqual(self.read()["decisions"]["replace"]["answer"], "")
         print("Only the reviewed journey reached the brief. Changed controls and affected decisions blocked reuse.")
 
+    def test_scenarios_match_any_duplicate_and_reject_in_plan_order(self):
+        folder = self.prepare()
+        scenarios = folder / "scenarios.feature"
+        feature, success, boundary = scenarios.read_text("utf-8").split("Scenario: ")
+        wrong_success = success.replace("When Mark", "When Skip")
+        scenarios.write_text(feature + "Scenario: " + wrong_success +
+                             "Scenario: " + boundary.removesuffix(" Then No marker\n") +
+                             "Scenario: " + success.replace(" Given", "\tGiven"),
+                             "utf-8")
+        self.assertIn("in Scenario: boundary.", self.command("present", "save", "journey", fails=True))
+        scenarios.write_text(feature + "Scenario: " + wrong_success +
+                             "Scenario: " + boundary.removesuffix(" Then No marker\n"), "utf-8")
+        self.assertIn("in Scenario: success.", self.command("present", "save", "journey", fails=True))
+        scenarios.write_text(feature + "Scenario: " + wrong_success +
+                             "Scenario: " + boundary + "Scenario: " + success + "Scenario: " + wrong_success,
+                             "utf-8")
+        self.approve("journey")
+
+    def test_checkpoint_preserves_binary_snapshot_and_rejects_truncated_archive(self):
+        folder = self.prepare()
+        scope = ("--journey", "save")
+        sample = bytes(range(256)) * 5000
+        (folder / "prototype/sample.bin").write_bytes(sample)
+        checkpoint = (*scope, "--step", "try", "--version", "first", "--next", "Try again")
+        self.command("checkpoint", *checkpoint)
+        saved = json.loads(self.command("restore", *scope))
+        self.assertFalse(saved["changed"])
+        archived = Path(saved["saved_prototype"]) / "prototype/sample.bin"
+        self.assertEqual(archived.read_bytes(), sample)
+        archived.write_bytes(sample[:-1])
+        pointer = (folder / "checkpoint.json").read_bytes()
+        self.assertIn("Saved prototype differs.", self.command("checkpoint", *checkpoint, fails=True))
+        self.assertEqual((folder / "checkpoint.json").read_bytes(), pointer)
+        self.assertEqual(archived.read_bytes(), sample[:-1])
+        self.assertIn("Saved prototype changed.", self.command("restore", *scope, fails=True))
+
+
     def test_continuity(self):
         folder = self.prepare()
         scope = ("--journey", "save")

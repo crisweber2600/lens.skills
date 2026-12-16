@@ -138,7 +138,7 @@ def next_step(plan):
             return f"Complete the example and its proof method: {name}."
 
 
-def brief_for(folder, plan_text, args, reviewed=None):
+def brief_for(folder, plan_text, args, reviewed, plan):
     topic = folder.parent.parent if reviewed else folder
     log = (topic / "ideas.md").read_text("utf-8")
     header = yaml.safe_load(re.split(r"^---$", log, maxsplit=2, flags=re.M)[1])
@@ -159,8 +159,8 @@ def brief_for(folder, plan_text, args, reviewed=None):
         require(args.action == "status", message)
         print(message)
         return
-    base = "snapshots/" + yaml.safe_load(plan_text)["journey"]["snapshot"] if reviewed else ""
-    work = tickets.instructions(yaml.safe_load(plan_text)["delivery"]) if reviewed else ""
+    base = "snapshots/" + plan["journey"]["snapshot"] if reviewed else ""
+    work = tickets.instructions(plan["delivery"]) if reviewed else ""
     scope = (f"# {header['topic']}\n\n{header['goal']}\n\n[Brainstorm](ideas.md)" if not reviewed else
              f"# {folder.name}\n\nUse the approved [prototype]({base}/prototype.md), [logic]({base}/logic.mmd) "
              f"and [scenarios]({base}/scenarios.feature) in this folder. Match the approved steps, controls and "
@@ -360,7 +360,8 @@ def run(args):
     if scoped:
         plan = journey.selection(folder, plan)
         todo = next_step(plan)
-        raw = yaml.safe_dump(plan, sort_keys=False, allow_unicode=True)
+        if args.action == "status":
+            raw = yaml.safe_dump(plan, sort_keys=False, allow_unicode=True)
         if args.action in ("present", "approve"):
             return journey.decide(folder, plan, args, next_step)
         if args.action == "tickets":
@@ -394,7 +395,7 @@ def run(args):
             print("Next review", error)
             return
         raw = yaml.safe_dump(plan, sort_keys=False, allow_unicode=True)
-    brief = brief_for(folder, raw, args, reviewed)
+    brief = brief_for(folder, raw, args, reviewed, plan)
     if not brief:
         return
     path = local(folder / "brief.md")
@@ -416,7 +417,7 @@ def run(args):
         if current and "development" in plan["journey"]["approvals"]:
             packet["references"] = tickets.links(folder, packet)
             raw = yaml.safe_dump(plan, sort_keys=False, allow_unicode=True)
-            continuity.write_text(path, brief_for(folder, raw, args, reviewed))
+            continuity.write_text(path, brief_for(folder, raw, args, reviewed, plan))
         print(f"Recorded {args.ref} against {args.ticket}.")
         return
     require(current, "Missing or stale brief. Review the plan and run handoff.")
