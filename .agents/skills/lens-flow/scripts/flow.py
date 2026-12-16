@@ -37,9 +37,17 @@ def require(condition, message):
 
 
 def ideas(folder, action, *args):
+    from runpy import run_path
+
     script = BMAD / "scripts/ideas.py"
-    subprocess.run([sys.executable, "-B", script, "--project-root", Path.cwd(), action,
-                    "--folder", folder, *args], check=True)
+    writer = run_path(str(script))["main"]
+    argv = ["--project-root", Path.cwd(), action, "--folder", folder, *args]
+    try:
+        status = writer([str(arg) for arg in argv])
+    except SystemExit as error:  # argparse rejects invalid arguments.
+        status = error.code
+    if status:
+        raise subprocess.CalledProcessError(status, [sys.executable, "-B", script, *argv])
 
 
 def session(name):
@@ -540,6 +548,7 @@ def main():
 
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8")
+    sys.stderr.reconfigure(encoding="utf-8")
     try:
         sys.exit(main())
     except (OSError, ValueError, KeyError, TypeError, AttributeError, IndexError,

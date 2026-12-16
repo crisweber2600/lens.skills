@@ -1,15 +1,52 @@
 """Run the human approval protocol through the same CLI in fresh processes."""
+import io
 import json
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
+from unittest.mock import patch
 
 import yaml
 
 FLOW = Path(__file__).resolve().parents[1] / ".agents/skills/lens-flow/scripts/flow.py"
+
+
+class SessionWriter(unittest.TestCase):
+    def test_bundled_writer_uses_its_local_helper_without_another_interpreter(self):
+        temp = self.enterContext(tempfile.TemporaryDirectory(prefix="lens session "))
+        folder = Path(temp) / "notes"
+        self.enterContext(patch.object(sys, "path", [str(FLOW.parent), *sys.path]))
+        import flow
+
+        output = io.StringIO()
+        before = sys.path[:]
+        with patch.dict(sys.modules, frontmatter=None), redirect_stdout(output), \
+                patch.object(subprocess, "run", side_effect=AssertionError("Started a child process")):
+            flow.ideas(folder, "start", "--topic", "Café", "--goal", "Read this")
+            flow.ideas(folder, "add", "--type", "idea", "--by", "user", "--text", "Line one\nLine two")
+            flow.ideas(folder, "set", "--key", "status", "--value", "complete")
+            self.assertIsNone(sys.modules["frontmatter"])
+        self.assertEqual(before, sys.path)
+        self.assertEqual([json.loads(line)["entries"] for line in output.getvalue().splitlines()], [0, 1, 1])
+        _, header, body = (folder / "ideas.md").read_text("utf-8").split("---", 2)
+        self.assertEqual(yaml.safe_load(header)["status"], "complete")
+        self.assertIn("(idea by user) Line one Line two", body)
+
+    def test_malformed_log_reports_the_writer_error_without_appending(self):
+        temp = self.enterContext(tempfile.TemporaryDirectory(prefix="lens session "))
+        log = Path(temp) / ".lens/notes/ideas.md"
+        log.parent.mkdir(parents=True)
+        log.write_bytes(b"missing header")
+        result = subprocess.run([sys.executable, "-B", FLOW, "note", "notes", "user", "idea", "new"],
+                                cwd=temp, capture_output=True, encoding="utf-8")
+        self.assertEqual(1, result.returncode)
+        self.assertIn("has no frontmatter", result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+        self.assertEqual(log.read_bytes(), b"missing header")
 
 
 class Journey(unittest.TestCase):
