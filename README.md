@@ -20,6 +20,8 @@ python tools/package.py
 
 The script prints the path to `dist\lens-flow.zip`. Use this archive for installation. GitHub's **Download ZIP** contains the full source tree and the build script.
 
+The same ordered files and bytes produce a repeatable ZIP with the same Python and compression tools. Checkout timestamps don't affect it. A failed build leaves the previous ZIP in place, so check for a successful exit before installing an update.
+
 ### 2. Extract into the Home Repo
 
 From the Lens source folder, set `$homeRepo` to the root of the repository where you want to use Lens. For a new Home Repo, run `git init "D:\Projects\MyHome"` first, using your chosen path.

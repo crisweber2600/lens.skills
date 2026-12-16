@@ -8,6 +8,23 @@ Feature: The Lens archive installs independently of the host project
     And the extracted setup installation passes its runtime bundle check
     And the extracted skill lists the local Grill with Docs methods without changing the host environment
 
+  Scenario: Source modification dates do not affect the archive
+    Given a successful Lens archive build
+    When I change source modification dates, including one before 1980
+    And I build the Lens archive
+    Then the archive is byte-for-byte identical to the previous build
+    And the archive contains exactly the Lens Flow inventory and both companion skills
+    And the extracted setup installation passes its runtime bundle check
+
+  Scenario: An interrupted write preserves the previous archive until retry
+    Given a successful Lens archive build
+    When I change one packaged file and interrupt the archive write
+    Then the injected write error leaves the previous archive intact and clears staging
+    When I build the Lens archive
+    Then the archive contains exactly the Lens Flow inventory and both companion skills
+    And the retry publishes a different archive and clears staging
+    And the extracted setup installation passes its runtime bundle check
+
   Scenario: A missing inventory entry prevents distribution
     When I remove only the grilling entry from the bundled file list
     And I build the Lens archive
