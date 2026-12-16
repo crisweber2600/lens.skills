@@ -109,7 +109,7 @@ Lens shows a draft grouped by product. You can change the selection or ask for c
 
 Only an explicit approval of the current draft saves registrations. Lens reopens `lens-repositories.json` to verify the result. Adding repositories preserves prior registrations. The map can be shared through Git. Local paths, approvals and recovery data stay in ignored setup directories under `.lens/`. Lens does not stage or push the map.
 
-**On a new machine or cloud workspace**, check local bindings before starting a mapped topic or refreshing the wiki. Missing checkouts can cause tracked pages to change even if refresh exits with a warning. Ask Setup Lens to match each checkout by network origin, product and trunk. Review the new proposal and the resulting diff. A name alone cannot establish identity. Keep the original workspace to resume private topics and reopen proof.
+**On a new machine or cloud workspace**, [check local bindings](#refresh-the-wiki) before starting a mapped topic or refreshing the wiki. Missing checkouts can cause tracked pages to change even if refresh exits with a warning. Ask Setup Lens to match each checkout by network origin, product and trunk. Review the new proposal and the resulting diff. A name alone cannot establish identity. Keep the original workspace to resume private topics and reopen proof.
 
 Discovery uses Git metadata, folder structure and local `package.json` file dependencies as clues. Folder scans skip hidden directories, linked paths and dependency trees. You can give Lens explicit checkout paths and HTTPS or SSH Git URLs. Supply likely local paths to find matching checkouts. Lens shows you the reuse choice or a proposed clone destination before you approve. Keep credentials out of URLs. HTTPS cloning uses isolated Git configuration with redirects disabled. Use an existing checkout or configured SSH access for a private source.
 
@@ -250,7 +250,15 @@ Run `uv run --script $flow stages my-topic --journey my-journey`. Include `--rep
 
 The wiki separates Git structure and unmerged work from each product's plans, business rules, observed behavior and confirmed production releases. Local Git supplies revision history. The harness checks authoritative project sources and maintains `lens-evidence.json` with shareable facts and references. Review the changes before sharing. Keep personal paths and private conversations out of that file. Missing evidence can surface a discrepancy and keep an earlier approved rule or deployment visible while it is reconciled.
 
-Lens refreshes at registration, session start or return, and verified delivery. To refresh local inputs once, run the following from the Home Repo. Add `--product "Name"` for one product. A scheduler can run the same command with `--unattended`. It leaves findings for the next relevant session. No background job is installed.
+In a fresh clone, check for missing local checkouts first. Add `--product "Name"` to limit either command to one product.
+
+```sh
+python -B .agents/skills/lens-flow/scripts/refresh.py --check-bindings --json
+```
+
+This read-only check verifies each selected checkout's identity and the commit on its configured local branch. It skips file discovery. Check the `checked` count and look up any `unavailable` IDs in `lens-repositories.json`. Exit 2 means there are warnings. Review the bindings with Setup Lens before continuing. Exit 1 indicates failure. Even a clean check leaves source review and wiki freshness open.
+
+Lens refreshes at registration, session start or return, and verified delivery. To update local inputs once, run the following from the Home Repo. A scheduler can run the same command with `--unattended`. It leaves findings for the next relevant session. No background job is installed.
 
 ```powershell
 python -B .agents/skills/lens-flow/scripts/refresh.py --json

@@ -46,7 +46,7 @@ The shared file is `lens-repositories.json`. Each user's checkout bindings and t
 
 ### Check a fresh clone
 
-Read the shared map first. Before `verify`, starting a mapped topic or refreshing the wiki, run `apphost-candidates --product PRODUCT` for the relevant products, even for a project without services. This checks local checkout bindings without rebuilding the wiki or installing Aspire. Inspect `warnings` and `workflow.unavailable` for missing repository IDs.
+Read the shared map first. Before `verify`, starting a mapped topic or refreshing the wiki, run `python -B .agents/skills/lens-flow/scripts/refresh.py --check-bindings --json`. Add `--product PRODUCT` to check a single product. Match the `unavailable` IDs to the map and inspect `warnings`. This checks local identities and configured trunk commits without rebuilding the wiki or installing Aspire.
 
 For a missing binding, confirm the same network origin, product links and configured local trunk. Propose registration here and get a new approval. A matching name alone can create a duplicate. If identity is uncertain, pause for the user's choice. Inspect the map and wiki diff before sharing changes.
 

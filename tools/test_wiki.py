@@ -107,6 +107,18 @@ class WikiTest(unittest.TestCase):
     def refresh(self, *args, status=0):
         return self.cli("refresh.py", "--json", *args, status=status)
 
+    def home_snapshot(self):
+        return {path.relative_to(self.home): path.read_bytes() if path.is_file() else None
+                for path in self.home.rglob("*")}
+
+    def assert_bindings(self, result, available, unavailable):
+        self.assertEqual(len(available) + len(unavailable), result["checked"])
+        self.assertCountEqual(available, result["available"])
+        self.assertCountEqual(unavailable, result["unavailable"])
+        self.assertEqual(bool(unavailable), bool(result["warnings"]))
+        for identifier in unavailable:
+            self.assertTrue(any(identifier in warning for warning in result["warnings"]))
+
     def product_page(self, product="Alpha"):
         return self.home / "wiki/products" / f"{self.products[product]}.md"
 
@@ -128,6 +140,89 @@ class WikiTest(unittest.TestCase):
         self.refresh()
         self.assertIn("No products are registered", (self.home / "wiki/README.md").read_text(encoding="utf-8"))
         self.assertEqual([], self.refresh()["changed"])
+
+    def test_binding_probe_scopes_both_entry_points_to_the_configured_local_trunk(self):
+        self.commit("main", {"src/main.py": "print('ready')"})
+        self.git(self.repo, "branch", "development/stable")
+        self.register(["Alpha", "Shared"], defer=True)
+        mapping_path = self.home / "lens-repositories.json"
+        mapping = json.loads(mapping_path.read_bytes())
+        mapping["repositories"][0]["trunk"] = "development/stable"
+        mapping["products"].update({"other": "Other", "empty": "Empty"})
+        mapping["repositories"].append({"id": "missing", "name": "Unavailable", "products": ["other"]})
+        mapping_path.write_text(json.dumps(mapping), encoding="utf-8")
+        before = self.home_snapshot()
+        for command, product in ((("refresh.py",), "aLPHa"), (("flow.py", "refresh"), self.products["Alpha"])):
+            with self.subTest(command=command):
+                result = self.cli(*command, "--check-bindings", "--json", "--product", product)
+                self.assert_bindings(result, [self.repository], [])
+        self.enterContext(patch.object(sys, "path", [str(SCRIPTS), *sys.path]))
+        import wiki
+        with patch.object(wiki, "_bound_path", wraps=wiki._bound_path) as resolve, \
+             patch.object(wiki.LocalGit, "command", autospec=True, side_effect=wiki.LocalGit.command) as git:
+            self.assert_bindings(wiki.check_bindings(self.home, "Alpha"), [self.repository], [])
+        self.assertEqual([self.repository], [step.args[0] for step in resolve.call_args_list])
+        commands = [step.args[1:] for step in git.call_args_list]
+        self.assertEqual(1, sum("refs/heads/development/stable" in args for args in commands))
+        self.assertFalse(any(args[0] in {"ls-tree", "cat-file", "rev-list", "fetch"} for args in commands))
+        self.assert_bindings(self.refresh("--check-bindings", "--product", "Empty"), [], [])
+        self.assert_bindings(self.refresh("--check-bindings", status=2), [self.repository], ["missing"])
+        self.git(self.repo, "branch", "-D", "development/stable")
+        self.assert_bindings(self.refresh("--check-bindings", "--product", "Alpha", status=2), [], [self.repository])
+        self.assertEqual(before, self.home_snapshot())
+
+    def test_binding_probe_in_fresh_home_preserves_map_and_wiki(self):
+        self.commit("main", {"base.txt": "starting point"})
+        self.register(["Alpha"], defer=True)
+        (self.home / ".lens").rename(self.root / "original-private-state")
+        before = self.home_snapshot()
+        for scope in ((), ("--product", "Alpha")):
+            self.assert_bindings(self.refresh("--check-bindings", *scope, status=2), [], [self.repository])
+        for scope in ("unknown", "", "  "):
+            result = subprocess.run(
+                [sys.executable, "-B", SCRIPTS / "refresh.py", "--check-bindings", "--json",
+                 "--product", scope], cwd=self.home, env=self.env, capture_output=True,
+            )
+            self.assertEqual(1, result.returncode, result)
+            self.assertTrue(result.stderr)
+        self.assertFalse((self.home / ".lens").exists())
+        self.assertEqual(before, self.home_snapshot())
+
+    def test_binding_probe_rejects_unsafe_map_and_redacts_private_binding_data(self):
+        self.commit("main", {"base.txt": "starting point"})
+        self.register(["Alpha"], defer=True)
+        binding_path, = (self.home / ".lens/.setup").glob("*.json")
+        binding = json.loads(binding_path.read_bytes())
+        identity, = binding
+        secret = str(self.root / "private-missing-checkout")
+        missing = {**binding[identity], "path": secret}
+        for raw in (b"{broken", json.dumps({identity: missing}).encode(),
+                    json.dumps({**binding, "other-identity": missing}).encode()):
+            binding_path.write_bytes(raw)
+            for options in (("--json",), ()):
+                result = subprocess.run(
+                    [sys.executable, "-B", SCRIPTS / "refresh.py", "--check-bindings", *options],
+                    cwd=self.home, env=self.env, capture_output=True,
+                )
+                self.assertEqual(2, result.returncode, result)
+                self.assertNotIn(b"private-missing-checkout", result.stdout + result.stderr)
+                if options:
+                    self.assert_bindings(json.loads(result.stdout), [], [self.repository])
+                else:
+                    self.assertIn(self.repository.encode(), result.stderr)
+            self.assertEqual(raw, binding_path.read_bytes())
+        mapping_path = self.home / "lens-repositories.json"
+        mapping = json.loads(mapping_path.read_bytes())
+        mapping["repositories"][0]["id"] = "../private"
+        raw = json.dumps(mapping).encode()
+        mapping_path.write_bytes(raw)
+        result = subprocess.run(
+            [sys.executable, "-B", SCRIPTS / "refresh.py", "--check-bindings", "--json"],
+            cwd=self.home, env=self.env, capture_output=True,
+        )
+        self.assertEqual(1, result.returncode, result)
+        self.assertTrue(result.stderr)
+        self.assertEqual(raw, mapping_path.read_bytes())
 
     def test_shared_checkout_work_is_bounded_per_pass_and_findings_stay_scoped(self):
         self.commit("shared", {"AGENTS.md": "shared", "docs/CONTRIBUTING.md": "notes"})

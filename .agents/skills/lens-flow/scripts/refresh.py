@@ -118,17 +118,29 @@ def session_refresh(home, folder, product=None):
 
 def options(parser):
     parser.add_argument("--product", help="Registered product name or ID")
+    parser.add_argument("--check-bindings", action="store_true",
+                        help="Check local checkout identities and trunk commits without updating the wiki.")
     parser.add_argument("--unattended", action="store_true", help="Keep findings for the next relevant topic")
     parser.add_argument("--json", action="store_true")
 
 
 def run(args):
-    result = once(Path.cwd().resolve(), args.product)
-    result.pop("pending")
-    if args.unattended:
-        result["findings"] = []
+    if args.check_bindings:
+        import wiki
+        try:
+            result = wiki.check_bindings(Path.cwd(), args.product)
+        except (OSError, RuntimeError):
+            raise ValueError("Cannot read local setup. Review the Home Repo and registration map.") from None
+    else:
+        result = once(Path.cwd().resolve(), args.product)
+        result.pop("pending")
+        if args.unattended:
+            result["findings"] = []
     if args.json:
         print(json.dumps(result, ensure_ascii=False))
+    elif args.check_bindings:
+        if not args.unattended:
+            print(f"Local bindings · {result['checked']} checked · {len(result['unavailable'])} unavailable")
     elif not args.unattended:
         print(f"Wiki refresh · {len(result['changed'])} changed")
         for finding in result["findings"]:

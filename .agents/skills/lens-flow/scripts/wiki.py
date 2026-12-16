@@ -8,7 +8,7 @@ import tempfile
 from pathlib import Path
 
 import apphosts
-from inventory import DEFAULT_TRUNK, _folder
+from inventory import DEFAULT_TRUNK, LocalGit, _folder
 from polyglot import runtime
 from registration import digest, encode, local, read_map, require, unique_fields
 import wiki_documents as documentation
@@ -196,15 +196,19 @@ def _bindings(home, warn):
     return bindings
 
 
+def _bound_path(identifier, bindings):
+    matches = bindings.get(identifier, [])
+    if len(matches) != 1:
+        raise ValueError("Expected one local checkout binding.")
+    path, identity = matches[0]
+    return discover_checkout(path, identity)
+
+
 def _checkouts(repositories, bindings, warn):
     checkouts = {}
     for identifier, repo in repositories.items():
-        matches = bindings.get(identifier, [])
         try:
-            if len(matches) != 1:
-                raise ValueError
-            path, identity = matches[0]
-            checkouts[identifier] = Checkout(discover_checkout(path, identity), repo.get("trunk", DEFAULT_TRUNK))
+            checkouts[identifier] = Checkout(_bound_path(identifier, bindings), repo.get("trunk", DEFAULT_TRUNK))
         except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired):
             warn(f"Repository {_plain(repo['name'])} has no verified readable local {_plain(repo.get('trunk', DEFAULT_TRUNK))}. Check its binding and configured branch.")
     return checkouts
@@ -372,10 +376,7 @@ def _service_map(home, product, members, discovery, lines, finding, warn):
                      for repo, path in sorted(remaining))
 
 
-def refresh(home: Path, *, product: str | None = None, documents=None) -> dict:
-    """Refresh the shared wiki once. Callers serialize refresh writers for a Home Repo."""
-    home = _folder(home)
-    _, registration = read_map(home / "lens-repositories.json")
+def _scope(registration, product):
     products = registration["products"]
     repositories = {item["id"]: item for item in registration["repositories"]}
     if not all(KEY.fullmatch(key) for key in (*products, *repositories)):
@@ -390,6 +391,35 @@ def refresh(home: Path, *, product: str | None = None, documents=None) -> dict:
             raise ValueError("No registered product matches that selection.")
     if product is not None:
         repositories = {key: value for key, value in repositories.items() if selected[0] in value["products"]}
+    return products, repositories, selected
+
+
+def check_bindings(home, product=None):
+    """Check local identity and trunk only. Never open a wiki or create a setup session."""
+    home = _folder(home)
+    fingerprint, registration = read_map(home / "lens-repositories.json")
+    require(fingerprint is not None, "Run Setup Lens in this Home Repo first.")
+    require(product is None or product.strip(), "Choose a registered product.")
+    _, repositories, _ = _scope(registration, product)
+    warnings, available, unavailable = [], [], []
+    bindings = _bindings(home, warnings.append) if repositories else {}
+    for identifier, repo in repositories.items():
+        try:
+            git = LocalGit(_bound_path(identifier, bindings))
+            git.trunk_revision(repo.get("trunk", DEFAULT_TRUNK))
+        except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired):
+            unavailable.append(identifier)
+            warnings.append(f"Repository {identifier} unavailable. Check the local binding and working trunk.")
+        else:
+            available.append(identifier)
+    return {"checked": len(repositories), "available": available, "unavailable": unavailable, "warnings": warnings}
+
+
+def refresh(home: Path, *, product: str | None = None, documents=None) -> dict:
+    """Refresh the shared wiki once. Callers serialize refresh writers for a Home Repo."""
+    home = _folder(home)
+    _, registration = read_map(home / "lens-repositories.json")
+    products, repositories, selected = _scope(registration, product)
 
     changed, findings, warnings = [], [], []
 
