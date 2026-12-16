@@ -3,7 +3,7 @@
 import json
 from contextlib import chdir
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import subprocess
 import sys
 import tempfile
@@ -13,6 +13,47 @@ from unittest.mock import patch
 
 
 SCRIPTS = Path(__file__).resolve().parents[1] / ".agents/skills/lens-flow/scripts"
+
+
+class PathClassificationTest(unittest.TestCase):
+    def test_git_paths_keep_native_suffixes_case_rules_and_classification_order(self):
+        self.enterContext(patch.object(sys, "path", [str(SCRIPTS), *sys.path]))
+        from wiki_documents import catalog
+        from wiki_git import public_path, source_groups
+
+        for path in ("", ".", "../main.py", "src/./main.py", "src//main.py", "src/main.py/",
+                     "/main.py", "//host/main.py", "src\\main.py", "C:/main.py", "src/\tmain.py",
+                     "src/.EnV.local/main.py", ".GIT/config", ".lens/notes", "Vendor/main.py",
+                     "src/NODE_MODULES/main.py", ".venv/a.py", "__pycache__/main.py"):
+            with self.subTest(path=path):
+                self.assertFalse(public_path(path))
+
+        paths = [
+            "main.ts", "src/index.JS", "src/PROGRAM.CS", "src/Server.js", "src/server.js",
+            "DOCS/design.md", "docs/adr/choice.md", "DOCS/Guide.MD", "docs/.md",
+            "docs/.notes.md", "docs/notes.md.", "docs/notes.ẞ", "docs/..md",
+            "src/Z.PROTO", "src/a.proto", ".github/workflows/check.yml", "skills/team/SKILL.md",
+        ]
+        self.assertTrue(all(map(public_path, paths)))
+        directories, extensions, entrypoints, architecture, migrations = source_groups(paths)
+        self.assertEqual(
+            list(directories), ["(repository root)", "src/", "DOCS/", "docs/", ".github/", "skills/"],
+        )
+        native_suffixes = [PurePosixPath(path).suffix.lower() for path in paths]
+        self.assertEqual(dict(extensions), {suffix: native_suffixes.count(suffix)
+                                            for suffix in native_suffixes if suffix})
+        self.assertEqual(entrypoints, ["main.ts", "src/PROGRAM.CS", "src/server.js"])
+        self.assertEqual(architecture, ["docs/adr/choice.md"])
+        self.assertEqual(migrations, ["skills/team/SKILL.md"])
+        self.assertEqual(catalog(paths), {
+            "Glossaries and decisions": ["docs/adr/choice.md"],
+            "API and data contracts": ["src/Z.PROTO", "src/a.proto"],
+            "Tests, scenarios and continuous integration": [".github/workflows/check.yml"],
+            "Other documentation": [
+                path for path in paths[5:13]
+                if path != "docs/adr/choice.md" and PurePosixPath(path.casefold()).suffix == ".md"
+            ],
+        })
 
 
 class WikiTest(unittest.TestCase):

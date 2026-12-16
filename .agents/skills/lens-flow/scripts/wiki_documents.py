@@ -1,9 +1,9 @@
 """Keep the harness's cited reading separate from automatic discovery and release claims."""
 
-from pathlib import PurePosixPath
 import re
 
 from registration import require
+from wiki_git import filename_suffix
 
 
 TECHNICAL = {
@@ -19,7 +19,7 @@ PRODUCT = {
 
 
 def catalog(paths):
-    """Classify tracked paths without copying source text or claiming it was tested."""
+    """Classify validated Git paths without copying source text or claiming it was tested."""
     groups = {
         "Glossaries and decisions": [],
         "API and data contracts": [],
@@ -27,13 +27,14 @@ def catalog(paths):
         "Other documentation": [],
     }
     for path in paths:
-        item = PurePosixPath(path.casefold())
-        name = item.name
-        parts = set(item.parts[:-1])
+        components = path.casefold().split("/")
+        name = components[-1]
+        parts = set(components[:-1])
+        suffix = filename_suffix(name)
         if (name in {"glossary.md", "glossary-map.md", "context.md", "context-map.md"}
                 or parts & {"adr", "adrs", "decisions"} or name.startswith("adr-")):
             group = "Glossaries and decisions"
-        elif (item.suffix in {".proto", ".graphql", ".gql", ".sql", ".prisma"} or
+        elif (suffix in {".proto", ".graphql", ".gql", ".sql", ".prisma"} or
               name.startswith(("swagger.", "openapi.", "asyncapi.")) or parts & {"migrations", "contracts"}):
             group = "API and data contracts"
         elif (parts & {"test", "tests", "spec", "specs", "__tests__", "e2e"} or
@@ -41,7 +42,7 @@ def catalog(paths):
               name.startswith("test_") or ".spec." in name or ".test." in name or
               path.startswith(".github/workflows/") or name == ".gitlab-ci.yml"):
             group = "Tests, scenarios and continuous integration"
-        elif ("docs" in parts and item.suffix in {".md", ".mdx", ".rst", ".adoc"}
+        elif ("docs" in parts and suffix in {".md", ".mdx", ".rst", ".adoc"}
               and not name.startswith(("readme.", "architecture."))):
             group = "Other documentation"
         else:

@@ -216,6 +216,23 @@ class AppHostTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "found on the local working trunk"):
             self.run_apphost("propose", settings)
 
+    def test_propose_root_cwd_then_reject_absolute_cwd(self):
+        source = self.checkout_paths["web"]
+        (source / "package.json").write_text('{"scripts":{"start":"node server.js"}}', encoding="utf-8")
+        self.commit(source)
+        service = {"repository": "web", "path": "package.json", "kind": "node",
+                   "launch": {"executable": "node", "args": ["server.js"], "cwd": "."}}
+        settings = dict(self.settings, services={"client": service})
+        draft = self.run_apphost("propose", settings)
+        self.assertEqual(".", draft["proposal"]["services"]["client"]["launch"]["cwd"])
+        pending = self.manager.folder / "apphost.json"
+        saved = pending.read_bytes()
+        service["launch"]["cwd"] = "//outside/repository"
+        with self.assertRaisesRegex(ValueError, "Use a repository-relative working directory"):
+            self.run_apphost("propose", settings)
+        self.assertEqual(saved, pending.read_bytes())
+        self.assertFalse(self.target.exists())
+
     def test_reject_product_leak_stale_sources_and_unmanaged_target(self):
         with self.assertRaisesRegex(ValueError, "registered to this product"):
             self.run_apphost("propose", {"name": "dev", "product": "one",

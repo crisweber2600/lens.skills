@@ -14,6 +14,7 @@ REVISION = re.compile(r"(?:[a-f0-9]{40}|[a-f0-9]{64})\Z")
 MAX_BLOB = 512 * 1024
 BATCH_SIZE = 16  # At most 8 MiB of eligible blob bodies per cat-file process.
 UNSAFE_PATH = re.compile(r"[\x00-\x1f\\:]")
+EXCLUDED_COMPONENTS = {"", ".", "..", ".git", ".lens", "node_modules", "vendor", ".venv", "__pycache__"}
 MIGRATION_NAMES = {"agents.md", "contributing.md", "claude.md", "copilot-instructions.md"}
 ARCHITECTURE_NAMES = {
     "cargo.toml", "compose.yaml", "compose.yml", "dockerfile", "go.mod",
@@ -49,13 +50,9 @@ def discover_checkout(path, identity):
 def public_path(path):
     if not isinstance(path, str) or not path or UNSAFE_PATH.search(path):
         return False
-    item = PurePosixPath(path)
-    if not item.parts or item.as_posix() != path:
-        return False
-    for part in item.parts:
+    for part in path.split("/"):
         name = part.casefold()
-        if name in {"/", ".", "..", ".git", ".lens", "node_modules", "vendor", ".venv", "__pycache__"} \
-                or name.startswith(".env"):
+        if name in EXCLUDED_COMPONENTS or name.startswith(".env"):
             return False
     return True
 
@@ -176,22 +173,33 @@ def _batch_texts(raw, expected):
     return texts
 
 
+def filename_suffix(name):
+    """Keep the running Python's suffix rules for names with edge dots."""
+    if name.startswith(".") or name.endswith("."):
+        return PurePosixPath(name).suffix
+    dot = name.rfind(".")
+    return name[dot:] if dot != -1 else ""
+
+
 def source_groups(paths):
+    """Group validated repository-relative Git paths."""
     directories, extensions = collections.Counter(), collections.Counter()
     entrypoints, architecture, migrations = [], [], []
     for path in paths:
-        item = PurePosixPath(path)
-        name = item.name.casefold()
-        directories[item.parts[0] + "/" if len(item.parts) > 1 else "(repository root)"] += 1
-        if item.suffix:
-            extensions[item.suffix.lower()] += 1
+        parts = path.split("/")
+        filename = parts[-1]
+        name = filename.casefold()
+        suffix = filename_suffix(filename)
+        directories[parts[0] + "/" if len(parts) > 1 else "(repository root)"] += 1
+        if suffix:
+            extensions[suffix.lower()] += 1
         if name in ARCHITECTURE_NAMES or name.endswith((".csproj", ".sln", ".slnx")) or (
-            len(item.parts) > 1 and item.parts[0] in {"docs", "adr", "architecture"}
-            and ("adr" in item.parts or "architecture" in name or "design" in name)
+            len(parts) > 1 and parts[0] in {"docs", "adr", "architecture"}
+            and ("adr" in parts or "architecture" in name or "design" in name)
         ):
             architecture.append(path)
         if (name in {"program.cs", "manage.py", "__main__.py", "main.go", "main.rs"}
-            or item.stem in {"main", "server", "app", "index"} and item.suffix in {
+            or filename.removesuffix(suffix) in {"main", "server", "app", "index"} and suffix in {
                 ".py", ".ts", ".tsx", ".js", ".jsx", ".java", ".rb",
             }):
             entrypoints.append(path)
