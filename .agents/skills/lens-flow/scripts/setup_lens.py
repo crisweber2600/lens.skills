@@ -9,7 +9,7 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 from bundle import check_setup_install
 from inventory import discover
-from registration import Registration, locked, require, unique_fields
+from registration import DEVIN_GUIDANCE, Registration, locked, require, require_harness, unique_fields
 from refresh import after_setup, product_id
 from remotes import collect_sources, git_url
 from workflow_settings import setup_workflow
@@ -90,10 +90,16 @@ def response(draft, trunks):
                     omitted.pop(path)
         if omitted:
             lines.append(f"Left out   {', '.join(omitted)}")
+        if draft.get("harness") == "devin":
+            lines.append(DEVIN_GUIDANCE)
+            lines.append("If this Home includes services, setup can install the Aspire CLI for this user and add "
+                         "project skills. To defer it, put --skip-aspire before approve or resume.")
         question = f"Add {'this' if count == 1 else 'these'} {count} {noun} to the Home Repo?"
         lines.append("\n" + (question if count else "Set up the Home Repo without adding repositories?"))
     elif draft["status"] == "saving":
         lines.append("An approved save needs verification.")
+        if draft.get("harness") == "devin":
+            lines.append("Continue with --harness devin resume. Add --skip-aspire before resume to defer Aspire.")
     elif draft["status"] == "superseded":
         lines.append("Previous save set aside. Review a fresh selection.")
     else:
@@ -102,16 +108,22 @@ def response(draft, trunks):
         for relative, labels in selection.items():
             if len(labels) > 1:
                 lines.append(f"{' and '.join(labels)} share one {relative} entry.")
-    return {"message": "\n".join(lines), "revision": draft["revision"], "status": draft["status"],
-            "selection": selection, "excluded": excluded, "trunks": trunks}
+    result = {"message": "\n".join(lines), "revision": draft["revision"], "status": draft["status"],
+              "selection": selection, "excluded": excluded, "trunks": trunks}
+    if draft.get("harness") == "devin":
+        result["harness"] = "devin"
+    return result
 
 
 def run(args):
-    from lens_hooks import project_hooks
+    from lens_hooks import check_devin_home, project_hooks
 
     home = Path.cwd().resolve()
+    harness = getattr(args, "harness", "codex")
+    if harness == "devin":
+        check_devin_home(home)
     if args.action == "hooks-verify":
-        return {"hooks": project_hooks(home)}
+        return {"hooks": project_hooks(home, harness=harness)}
     if args.action == "aspire-search":
         from aspire_catalog import search
 
@@ -127,7 +139,7 @@ def run(args):
         return aspire_setup.run(home)
     with locked(home, args.topic):
         if args.action == "hooks-install":
-            return {"hooks": project_hooks(home, install=True)}
+            return {"hooks": project_hooks(home, install=True, harness=harness)}
         manager = Registration(home, args.topic)
         if args.action == "document":
             records = read_json(args.records)
@@ -167,9 +179,10 @@ def run(args):
             return result
         if args.action.startswith("workflow-"):
             settings = read_json(args.settings) if args.action == "workflow-propose" else None
-            result = setup_workflow(manager, args.action, settings, getattr(args, "revision", None))
+            result = setup_workflow(manager, args.action, settings, getattr(args, "revision", None),
+                                    harness=harness)
             if args.action in ("workflow-approve", "workflow-resume", "workflow-verify"):
-                result["hooks"] = project_hooks(home, install=args.action != "workflow-verify")
+                result["hooks"] = project_hooks(home, install=args.action != "workflow-verify", harness=harness)
             return result
         if args.action in ("scan", "sources", "empty"):
             if manager.state.exists():
@@ -188,10 +201,14 @@ def run(args):
                     draft["selection"].pop(path, None)
             validate_draft_selection(draft)
             draft.update(base=manager.base()[0], status="pending", clarified=False)
+            if harness == "devin":
+                draft["harness"] = harness
             manager.prepare_trunks(draft)
             manager.save(draft)
         else:
             draft = manager.load()
+            if args.action != "show":
+                require_harness(draft, harness)
             if args.action == "restart":
                 require(args.revision == draft["revision"], "Stale save. Check the current draft.")
                 manager.restart(draft)
@@ -217,7 +234,7 @@ def run(args):
                 manager.verify(draft)
         result = response(draft, manager.trunk_options(draft))
         if args.action in ("approve", "resume", "verify") and draft["status"] == "saved":
-            result["hooks"] = project_hooks(home, install=args.action != "verify")
+            result["hooks"] = project_hooks(home, install=args.action != "verify", harness=harness)
     if args.action in ("approve", "resume", "verify") and draft["status"] == "saved":
         after_setup(home, result)
         from pr_setup import options
@@ -235,12 +252,14 @@ def run(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--topic", default="setup")
+    parser.add_argument("--harness", choices=("codex", "devin"), default="codex",
+                        help="Select project setup guidance. Defaults to Codex.")
     parser.add_argument("--skip-aspire", action="store_true", help="Defer CLI and agent setup for this save.")
     actions = parser.add_subparsers(dest="action", required=True)
     actions.add_parser("scan").add_argument("folder")
     actions.add_parser("sources").add_argument("sources", help="JSON object, or - for standard input")
-    actions.add_parser("hooks-install", help="Install local Lens guidance and Codex hooks without granting trust.")
-    actions.add_parser("hooks-verify", help="Inspect Lens project guidance and hook definitions without writing.")
+    actions.add_parser("hooks-install", help="Install local Lens setup guidance for the selected harness.")
+    actions.add_parser("hooks-verify", help="Inspect local Lens setup guidance for the selected harness.")
     actions.add_parser("document").add_argument("records", help="Cited source review(s), or - for standard input")
     actions.add_parser("apphost-candidates").add_argument(
         "--product", help="Scope discovery and the Aspireify handoff to this product name or ID.")

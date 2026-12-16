@@ -163,21 +163,25 @@ def publish(path, before, after, previous):
         temporary.unlink(missing_ok=True)
 
 
-def project_hooks(home, *, install=False):
-    """Run updates under the setup writer lock. Readback does not grant runtime trust."""
-    result = {"status": "incomplete", "file": FILE, "events": list(EVENTS),
-              "trust": "Review project hooks in Codex Settings > Hooks or /hooks.", "warnings": []}
-    warnings = result["warnings"]
-    try:
-        require(local(home / SKILL).is_file(), "Install Lens in this Home Repo before configuring hooks.")
-        directory = local(home / ".codex")
-        profile = Path.home().resolve()
-        settings = {(profile / ".codex").resolve(), Path(os.environ.get("CODEX_HOME") or profile / ".codex").resolve()}
-        require(home != profile and all(not home.is_relative_to(root) and directory != root for root in settings),
-                "Choose a project outside the user profile root and global Codex settings.")
-    except (ValueError, RuntimeError, OSError) as exc:
-        warnings.append(str(exc))
-        return result
+def check_devin_home(home):
+    """Reject global settings before even creating the project setup lock."""
+    profile = Path.home().resolve()
+    settings = {profile / ".devin", profile / ".config/devin", profile / ".codex"}
+    for key in ("XDG_CONFIG_HOME", "APPDATA"):
+        if folder := os.environ.get(key):
+            settings.add(Path(folder) / "devin")
+    if folder := os.environ.get("CODEX_HOME"):
+        settings.add(Path(folder))
+    require(home != profile and not any(home.is_relative_to(root.resolve()) for root in settings),
+            "Choose a project outside the user profile root and global agent settings.")
+
+
+def _codex_limit(home, warnings):
+    directory = local(home / ".codex")
+    profile = Path.home().resolve()
+    settings = {(profile / ".codex").resolve(), Path(os.environ.get("CODEX_HOME") or profile / ".codex").resolve()}
+    require(home != profile and all(not home.is_relative_to(root) and directory != root for root in settings),
+            "Choose a project outside the user profile root and global Codex settings.")
 
     limit = 32768
     try:
@@ -192,8 +196,38 @@ def project_hooks(home, *, install=False):
             limit = size
     except (ValueError, RuntimeError, OSError) as exc:
         warnings.append(f".codex/config.toml — {exc}")
+    return limit
 
-    for relative in ("AGENTS.md", "AGENTS.override.md", FILE):
+
+def project_hooks(home, *, install=False, harness="codex"):
+    """Run updates under the setup writer lock. Readback does not grant runtime trust."""
+    require(harness in ("codex", "devin"), "Unknown setup harness.")
+    warnings = []
+    if harness == "devin":
+        result = {"status": "incomplete", "harness": "devin", "file": "AGENTS.md", "events": [],
+                  "verification": "Check delivery manually with flow complete. No Devin hooks installed.",
+                  "warnings": warnings}
+        files = ("AGENTS.md",)
+        truncated = "Lens would be truncated. Keep the Lens block within the first 16384 bytes of AGENTS.md."
+        repair = "--harness devin hooks-install"
+    else:
+        result = {"status": "incomplete", "file": FILE, "events": list(EVENTS),
+                  "trust": "Review project hooks in Codex Settings > Hooks or /hooks.", "warnings": warnings}
+        files = ("AGENTS.md", "AGENTS.override.md", FILE)
+        truncated = "Lens would be truncated. Shorten the instructions or adjust project_doc_max_bytes."
+        repair = "hooks-install"
+    try:
+        require(local(home / SKILL).is_file(), "Install Lens in this Home Repo before configuring hooks.")
+        if harness == "devin":
+            check_devin_home(home)
+            limit = 16384
+        else:
+            limit = _codex_limit(home, warnings)
+    except (ValueError, RuntimeError, OSError) as exc:
+        warnings.append(str(exc))
+        return result
+
+    for relative in files:
         try:
             path = home / relative
             previous = local(home / ".lens/.setup" / ("lens-" + path.name + ".previous"))
@@ -203,10 +237,9 @@ def project_hooks(home, *, install=False):
                 continue
             after = merge(before) if relative == FILE else instructions(before or b"")
             if relative != FILE:
-                require(END.encode() in after[:limit],
-                        "Lens would be truncated. Shorten the instructions or adjust project_doc_max_bytes.")
+                require(END.encode() in after[:limit], truncated)
             if before != after:
-                require(install, "Lens guidance is missing. Run hooks-install.")
+                require(install, f"Lens guidance is missing. Run {repair}.")
                 publish(path, before, after, previous)
         except (ValueError, RuntimeError, OSError) as exc:
             warnings.append(f"{relative} — {exc}")

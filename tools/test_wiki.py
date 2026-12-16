@@ -3,7 +3,7 @@
 import json
 from contextlib import chdir
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import subprocess
 import sys
 import tempfile
@@ -13,6 +13,47 @@ from unittest.mock import patch
 
 
 SCRIPTS = Path(__file__).resolve().parents[1] / ".agents/skills/lens-flow/scripts"
+
+
+class PathClassificationTest(unittest.TestCase):
+    def test_git_paths_keep_native_suffixes_case_rules_and_classification_order(self):
+        self.enterContext(patch.object(sys, "path", [str(SCRIPTS), *sys.path]))
+        from wiki_documents import catalog
+        from wiki_git import public_path, source_groups
+
+        for path in ("", ".", "../main.py", "src/./main.py", "src//main.py", "src/main.py/",
+                     "/main.py", "//host/main.py", "src\\main.py", "C:/main.py", "src/\tmain.py",
+                     "src/.EnV.local/main.py", ".GIT/config", ".lens/notes", "Vendor/main.py",
+                     "src/NODE_MODULES/main.py", ".venv/a.py", "__pycache__/main.py"):
+            with self.subTest(path=path):
+                self.assertFalse(public_path(path))
+
+        paths = [
+            "main.ts", "src/index.JS", "src/PROGRAM.CS", "src/Server.js", "src/server.js",
+            "DOCS/design.md", "docs/adr/choice.md", "DOCS/Guide.MD", "docs/.md",
+            "docs/.notes.md", "docs/notes.md.", "docs/notes.ẞ", "docs/..md",
+            "src/Z.PROTO", "src/a.proto", ".github/workflows/check.yml", "skills/team/SKILL.md",
+        ]
+        self.assertTrue(all(map(public_path, paths)))
+        directories, extensions, entrypoints, architecture, migrations = source_groups(paths)
+        self.assertEqual(
+            list(directories), ["(repository root)", "src/", "DOCS/", "docs/", ".github/", "skills/"],
+        )
+        native_suffixes = [PurePosixPath(path).suffix.lower() for path in paths]
+        self.assertEqual(dict(extensions), {suffix: native_suffixes.count(suffix)
+                                            for suffix in native_suffixes if suffix})
+        self.assertEqual(entrypoints, ["main.ts", "src/PROGRAM.CS", "src/server.js"])
+        self.assertEqual(architecture, ["docs/adr/choice.md"])
+        self.assertEqual(migrations, ["skills/team/SKILL.md"])
+        self.assertEqual(catalog(paths), {
+            "Glossaries and decisions": ["docs/adr/choice.md"],
+            "API and data contracts": ["src/Z.PROTO", "src/a.proto"],
+            "Tests, scenarios and continuous integration": [".github/workflows/check.yml"],
+            "Other documentation": [
+                path for path in paths[5:13]
+                if path != "docs/adr/choice.md" and PurePosixPath(path.casefold()).suffix == ".md"
+            ],
+        })
 
 
 class WikiTest(unittest.TestCase):
@@ -66,6 +107,18 @@ class WikiTest(unittest.TestCase):
     def refresh(self, *args, status=0):
         return self.cli("refresh.py", "--json", *args, status=status)
 
+    def home_snapshot(self):
+        return {path.relative_to(self.home): path.read_bytes() if path.is_file() else None
+                for path in self.home.rglob("*")}
+
+    def assert_bindings(self, result, available, unavailable):
+        self.assertEqual(len(available) + len(unavailable), result["checked"])
+        self.assertCountEqual(available, result["available"])
+        self.assertCountEqual(unavailable, result["unavailable"])
+        self.assertEqual(bool(unavailable), bool(result["warnings"]))
+        for identifier in unavailable:
+            self.assertTrue(any(identifier in warning for warning in result["warnings"]))
+
     def product_page(self, product="Alpha"):
         return self.home / "wiki/products" / f"{self.products[product]}.md"
 
@@ -87,6 +140,208 @@ class WikiTest(unittest.TestCase):
         self.refresh()
         self.assertIn("No products are registered", (self.home / "wiki/README.md").read_text(encoding="utf-8"))
         self.assertEqual([], self.refresh()["changed"])
+
+    def test_binding_probe_scopes_both_entry_points_to_the_configured_local_trunk(self):
+        self.commit("main", {"src/main.py": "print('ready')"})
+        self.git(self.repo, "branch", "development/stable")
+        self.register(["Alpha", "Shared"], defer=True)
+        mapping_path = self.home / "lens-repositories.json"
+        mapping = json.loads(mapping_path.read_bytes())
+        mapping["repositories"][0]["trunk"] = "development/stable"
+        mapping["products"].update({"other": "Other", "empty": "Empty"})
+        mapping["repositories"].append({"id": "missing", "name": "Unavailable", "products": ["other"]})
+        mapping_path.write_text(json.dumps(mapping), encoding="utf-8")
+        before = self.home_snapshot()
+        for command, product in ((("refresh.py",), "aLPHa"), (("flow.py", "refresh"), self.products["Alpha"])):
+            with self.subTest(command=command):
+                result = self.cli(*command, "--check-bindings", "--json", "--product", product)
+                self.assert_bindings(result, [self.repository], [])
+        self.enterContext(patch.object(sys, "path", [str(SCRIPTS), *sys.path]))
+        import wiki
+        with patch.object(wiki, "_bound_path", wraps=wiki._bound_path) as resolve, \
+             patch.object(wiki.LocalGit, "command", autospec=True, side_effect=wiki.LocalGit.command) as git:
+            self.assert_bindings(wiki.check_bindings(self.home, "Alpha"), [self.repository], [])
+        self.assertEqual([self.repository], [step.args[0] for step in resolve.call_args_list])
+        commands = [step.args[1:] for step in git.call_args_list]
+        self.assertEqual(1, sum("refs/heads/development/stable" in args for args in commands))
+        self.assertFalse(any(args[0] in {"ls-tree", "cat-file", "rev-list", "fetch"} for args in commands))
+        self.assert_bindings(self.refresh("--check-bindings", "--product", "Empty"), [], [])
+        self.assert_bindings(self.refresh("--check-bindings", status=2), [self.repository], ["missing"])
+        self.git(self.repo, "branch", "-D", "development/stable")
+        self.assert_bindings(self.refresh("--check-bindings", "--product", "Alpha", status=2), [], [self.repository])
+        self.assertEqual(before, self.home_snapshot())
+
+    def test_binding_probe_in_fresh_home_preserves_map_and_wiki(self):
+        self.commit("main", {"base.txt": "starting point"})
+        self.register(["Alpha"], defer=True)
+        (self.home / ".lens").rename(self.root / "original-private-state")
+        before = self.home_snapshot()
+        for scope in ((), ("--product", "Alpha")):
+            self.assert_bindings(self.refresh("--check-bindings", *scope, status=2), [], [self.repository])
+        for scope in ("unknown", "", "  "):
+            result = subprocess.run(
+                [sys.executable, "-B", SCRIPTS / "refresh.py", "--check-bindings", "--json",
+                 "--product", scope], cwd=self.home, env=self.env, capture_output=True,
+            )
+            self.assertEqual(1, result.returncode, result)
+            self.assertTrue(result.stderr)
+        self.assertFalse((self.home / ".lens").exists())
+        self.assertEqual(before, self.home_snapshot())
+
+    def test_binding_probe_rejects_unsafe_map_and_redacts_private_binding_data(self):
+        self.commit("main", {"base.txt": "starting point"})
+        self.register(["Alpha"], defer=True)
+        binding_path, = (self.home / ".lens/.setup").glob("*.json")
+        binding = json.loads(binding_path.read_bytes())
+        identity, = binding
+        secret = str(self.root / "private-missing-checkout")
+        missing = {**binding[identity], "path": secret}
+        for raw in (b"{broken", json.dumps({identity: missing}).encode(),
+                    json.dumps({**binding, "other-identity": missing}).encode()):
+            binding_path.write_bytes(raw)
+            for options in (("--json",), ()):
+                result = subprocess.run(
+                    [sys.executable, "-B", SCRIPTS / "refresh.py", "--check-bindings", *options],
+                    cwd=self.home, env=self.env, capture_output=True,
+                )
+                self.assertEqual(2, result.returncode, result)
+                self.assertNotIn(b"private-missing-checkout", result.stdout + result.stderr)
+                if options:
+                    self.assert_bindings(json.loads(result.stdout), [], [self.repository])
+                else:
+                    self.assertIn(self.repository.encode(), result.stderr)
+            self.assertEqual(raw, binding_path.read_bytes())
+        mapping_path = self.home / "lens-repositories.json"
+        mapping = json.loads(mapping_path.read_bytes())
+        mapping["repositories"][0]["id"] = "../private"
+        raw = json.dumps(mapping).encode()
+        mapping_path.write_bytes(raw)
+        result = subprocess.run(
+            [sys.executable, "-B", SCRIPTS / "refresh.py", "--check-bindings", "--json"],
+            cwd=self.home, env=self.env, capture_output=True,
+        )
+        self.assertEqual(1, result.returncode, result)
+        self.assertTrue(result.stderr)
+        self.assertEqual(raw, mapping_path.read_bytes())
+
+    def test_shared_checkout_work_is_bounded_per_pass_and_findings_stay_scoped(self):
+        self.commit("shared", {"AGENTS.md": "shared", "docs/CONTRIBUTING.md": "notes"})
+        self.register(["Alpha", "Beta", "Gamma"], defer=True)
+        self.enterContext(patch.object(sys, "path", [str(SCRIPTS), *sys.path]))
+        import refresh
+        import wiki
+        with patch.object(wiki, "source_groups", wraps=wiki.source_groups) as classify, \
+             patch.object(refresh, "read_map", wraps=refresh.read_map) as maps:
+            result = refresh.once(self.home)
+        self.assertEqual([], result["changed"])
+        self.assertEqual(6, len(result["findings"]))
+        self.assertEqual({key: 2 for key in self.products.values()},
+                         {key: len(items) for key, items in result["pending"].items()})
+        self.assertEqual(1, classify.call_count)
+        self.assertLessEqual(maps.call_count, 1)
+
+        latest = self.commit("new migration", {"src/CLAUDE.md": "review"})
+        scoped = self.refresh("--product", "Alpha")
+        self.assertEqual(3, len(scoped["findings"]))
+        self.assertTrue(all(latest in row["message"] for row in scoped["findings"]))
+        pending = json.loads((self.home / ".lens/.refresh/pending.json").read_bytes())
+        self.assertEqual(scoped["findings"], pending[self.products["Alpha"]])
+        for product in ("Beta", "Gamma"):
+            key = self.products[product]
+            self.assertEqual(result["pending"][key], pending[key])
+
+    def test_unavailable_namesakes_remain_distinct_within_each_wiki_scope(self):
+        shared_path, alpha_path = "private-shared/web", "private-alpha/web"
+        for path in (shared_path, alpha_path):
+            self.git(self.root, "init", "-q", "-b", "main", path)
+        draft = self.cli("setup_lens.py", "scan", str(self.root))
+        selected = self.cli("setup_lens.py", "select", draft["revision"],
+                            json.dumps({shared_path: ["Alpha", "Beta"], alpha_path: ["Alpha"]}))
+        self.cli("setup_lens.py", "--skip-aspire", "approve", selected["revision"])
+        mapping_path = self.home / "lens-repositories.json"
+        map_bytes = mapping_path.read_bytes()
+        mapping = json.loads(map_bytes)
+        self.products = {label: key for key, label in mapping["products"].items()}
+        alpha, beta = (self.products[label] for label in ("Alpha", "Beta"))
+        shared, = [row["id"] for row in mapping["repositories"] if beta in row["products"]]
+        alpha_only, = [row["id"] for row in mapping["repositories"] if beta not in row["products"]]
+        ids = (shared, alpha_only)
+
+        def assert_distinct(lines):
+            self.assertEqual(2, len(lines), lines)
+            for identifier in ids:
+                self.assertEqual(1, sum(identifier in line for line in lines), lines)
+            for line in lines:
+                self.assertEqual(1, sum(identifier in line for identifier in ids), line)
+                for path in (shared_path, alpha_path):
+                    self.assertNotIn(path.split("/")[0], line)
+
+        self.assert_bindings(self.refresh("--check-bindings", status=2), [], ids)
+        full = self.refresh(status=2)
+        assert_distinct(full["warnings"])
+        pending_path = self.home / ".lens/.refresh/pending.json"
+        pending = json.loads(pending_path.read_bytes())
+        self.assertEqual(["discrepancy", "discrepancy"], [row["kind"] for row in pending[alpha]])
+        assert_distinct([row["message"] for row in pending[alpha]])
+
+        index_path = self.home / "wiki/README.md"
+        index = index_path.read_text(encoding="utf-8")
+        rows = [line for line in index.splitlines() if line.startswith("- web")]
+        assert_distinct(rows)
+        self.assertTrue(all("](repositories/" not in line for line in rows))
+        alpha_page = self.product_page()
+        alpha_bytes = alpha_page.read_bytes()
+        assert_distinct([line for line in alpha_bytes.decode().splitlines() if line.startswith("## web")])
+
+        beta_page = self.product_page("Beta")
+        beta_bytes = beta_page.read_bytes()
+        scoped = self.refresh("--product", "Beta", status=2)
+        self.assertEqual(["Repository web has no verified readable local main. "
+                          "Check its binding and configured branch."], scoped["warnings"])
+        self.assertEqual(pending[beta], scoped["findings"])
+        self.assertEqual(pending, json.loads(pending_path.read_bytes()))
+        self.assertEqual(alpha_bytes, alpha_page.read_bytes())
+        self.assertEqual(beta_bytes, beta_page.read_bytes())
+        self.assertNotIn(alpha_only.encode(), beta_bytes)
+        self.assertEqual(index, index_path.read_text(encoding="utf-8"))
+
+        checkout = self.root / shared_path
+        self.git(checkout, "commit", "--allow-empty", "-qm", "First working trunk")
+        self.assert_bindings(self.refresh("--check-bindings", status=2), [shared], [alpha_only])
+        repaired = self.refresh("--product", "Alpha", status=2)
+        warning, = repaired["warnings"]
+        self.assertIn(alpha_only, warning)
+        self.assertNotIn(shared, warning)
+        technical = self.home / "wiki/repositories" / f"{shared}.md"
+        overview = technical.read_bytes()
+
+        self.git(checkout, "switch", "-qc", "topic")
+        self.git(checkout, "branch", "-D", "main")
+        assert_distinct(self.refresh("--product", "Alpha", status=2)["warnings"])
+        sections = alpha_page.read_text(encoding="utf-8").split("\n## ")[1:]
+        sections = [section for section in sections if section.startswith("web")]
+        assert_distinct([section.splitlines()[0] for section in sections])
+        shared_section, = [section for section in sections if shared in section.splitlines()[0]]
+        self.assertIn(f"[Technical overview](../repositories/{shared}.md)", shared_section)
+        self.assertEqual(overview, technical.read_bytes())
+        self.assertEqual(beta_bytes, beta_page.read_bytes())
+        self.assertEqual(pending, json.loads(pending_path.read_bytes()))
+        self.assertEqual(map_bytes, mapping_path.read_bytes())
+
+    def test_wiki_file_size_limit_includes_bytes_added_after_sizing(self):
+        self.enterContext(patch.object(sys, "path", [str(SCRIPTS), *sys.path]))
+        import wiki
+        path = self.home / "input"
+        limit = 16 * 1024 * 1024
+        with path.open("wb") as stream:
+            stream.truncate(limit)
+        self.assertEqual(limit, len(wiki._read(path)))
+        with patch.object(os, "fstat", return_value=SimpleNamespace(st_size=100)):
+            self.assertEqual(limit, len(wiki._read(path)))
+            with path.open("ab") as stream:
+                stream.write(b"x")
+            with self.assertRaisesRegex(ValueError, "exceeds"):
+                wiki._read(path)
 
     def test_working_trunk_drives_setup_source_reviews_and_refresh(self):
         main = self.commit("main", {"base.txt": "starting point"})
@@ -199,6 +454,22 @@ class WikiTest(unittest.TestCase):
         self.assertEqual(1, result.returncode, result)
         self.assertIn("Setup Lens:", result.stderr)
         self.assertNotIn("Traceback", result.stderr)
+
+    def test_devin_service_proposal_explains_how_to_defer_aspire(self):
+        self.commit("service", {"main.py": "from http.server import HTTPServer"})
+        setup = ("setup_lens.py", "--harness", "devin")
+        draft = self.cli(*setup, "scan", str(self.root))
+        selected = self.cli(*setup, "select", draft["revision"], json.dumps({"service": ["Trial"]}))
+        self.assertIn("--skip-aspire", selected["message"])
+        result = self.cli(*setup, "--skip-aspire", "approve", selected["revision"])
+        self.assertEqual(result["aspire"], {"status": "deferred"})
+        self.assertEqual(result["wiki"]["status"], "indexed")
+        # An empty addition still refreshes all registered services in this Home.
+        empty = self.cli(*setup, "empty")
+        self.assertIn("--skip-aspire", empty["message"])
+        again = self.cli(*setup, "--skip-aspire", "approve", empty["revision"])
+        self.assertEqual(again["aspire"], {"status": "deferred"})
+        self.assertFalse((self.home / ".codex").exists())
 
     def test_automatic_aspire_failure_keeps_the_map_and_is_recoverable(self):
         self.commit("service", {"main.py": "from http.server import HTTPServer"})
@@ -528,6 +799,28 @@ class WikiTest(unittest.TestCase):
         result = self.refresh()
         self.assertIn("wiki/releases.json", result["changed"])
         self.assertIn(f"production revision ` {second} `", page.read_text(encoding="utf-8"))
+
+    def test_historical_citations_match_only_exact_public_regular_files(self):
+        name = "src/café [1].py"
+        self.commit("historical files", {name: "pass", ".env.local": "ignored", "other.txt": "unrelated"})
+        blob = self.git(self.repo, "rev-parse", "HEAD:other.txt")
+        for mode, path in (("120000", "link"), ("100755", "script")):
+            self.git(self.repo, "update-index", "--add", "--cacheinfo", f"{mode},{blob},{path}")
+        self.git(self.repo, "commit", "-qm", "historical modes")
+        old = self.git(self.repo, "rev-parse", "HEAD")
+        (self.repo / name).unlink()
+        current = self.commit("advance trunk", {"current.py": "pass"})
+        self.enterContext(patch.object(sys, "path", [str(SCRIPTS), *sys.path]))
+        import wiki_git
+        checkout = wiki_git.Checkout(self.repo)
+        self.assertTrue(checkout.contains(old))
+        self.assertFalse(checkout.has_paths(current, [name]))
+        with patch.object(wiki_git, "public_path", wraps=wiki_git.public_path) as checked:
+            self.assertTrue(checkout.has_paths(old, [name, "script"]))
+        self.assertNotIn("other.txt", [call.args[0] for call in checked.call_args_list])
+        for missing in ("current.py", "src", "link", ".env.local", "src/*.py", name.upper()):
+            with self.subTest(missing=missing):
+                self.assertFalse(checkout.has_paths(old, [name, missing]))
 
     def test_missing_intent_and_malformed_deployments(self):
         revision = self.commit("initial", {"src/main.py": "print('initial')"})

@@ -42,12 +42,12 @@ def progress(folder, action, detail):
     store(folder / "progress.json", dict(scope=identity(folder), at=stamp(), action=action, detail=detail))
 
 
-def context(folder):
+def context(folder, decode_plan=yaml.safe_load):
     from journey import selection, product
     scoped = (folder / "scope.json").exists()
     topic = folder.parent.parent if scoped else folder
     path = local(topic / "plan.yaml")
-    plan = yaml.safe_load(path.read_text("utf-8")) if path.exists() else {}
+    plan = decode_plan(path.read_text("utf-8")) if path.exists() else {}
     return key(dict(plan=selection(folder, plan) if scoped else plan, product=product(topic)))
 
 
@@ -72,7 +72,7 @@ def checkpoint(folder, args, sources):
     print(revision)
 
 
-def restore(folder, sources, revision=None, summary=False):
+def restore(folder, sources, revision=None, summary=False, *, decode_plan=yaml.safe_load):
     pointer = local(folder / "checkpoint.json")
     if summary:
         path = local(folder / "progress.json")
@@ -90,11 +90,21 @@ def restore(folder, sources, revision=None, summary=False):
     if completion_claim(record["step"]):
         record["step"] = "Historical checkpoint. Use flow complete to establish delivery status."
     differences = []
-    if record.get("context") != context(folder):
+    if record.get("context") != context(folder, decode_plan):
         differences.append("decisions or scope")
-    for name, expected in record["sources"].items():
+    saved_sources = record["sources"]
+    registered = [name for name in saved_sources if name.startswith("repo:")]
+    current = {}
+    if len(registered) > 1:
         try:
-            if sources(folder, [name])[name] == expected:
+            current = sources(folder, registered)
+        except (OSError, ValueError, KeyError):
+            # Retry independently for precise differences when the batch fails.
+            pass
+    for name, expected in saved_sources.items():
+        try:
+            actual = current[name] if name in current else sources(folder, [name])[name]
+            if actual == expected:
                 continue
         except (OSError, ValueError, KeyError):
             pass

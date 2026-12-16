@@ -58,12 +58,14 @@ def once(home, product=None, *, documents=None):
         new = dict(old) if selected else {}
         if selected:
             new.pop(selected, None)
-        for finding in result["findings"]:
-            key = product_id(home, finding["product"])
-            require(key is not None and (not selected or key == selected), "Invalid wiki finding scope.")
-            bucket = new.setdefault(key, [])
-            if finding not in bucket:
-                bucket.append(finding)
+        if result["findings"]:
+            # Recheck the current map once before publishing the wiki's distinct, ordered findings.
+            _, mapping = read_map(home / "lens-repositories.json")
+            for finding in result["findings"]:
+                key = finding["product"]
+                require(key in mapping["products"] and (not selected or key == selected),
+                        "Invalid wiki finding scope.")
+                new.setdefault(key, []).append(finding)
         if new != old:
             store(pending, new)
         result["pending"] = new
@@ -116,17 +118,29 @@ def session_refresh(home, folder, product=None):
 
 def options(parser):
     parser.add_argument("--product", help="Registered product name or ID")
+    parser.add_argument("--check-bindings", action="store_true",
+                        help="Check local checkout identities and trunk commits without updating the wiki.")
     parser.add_argument("--unattended", action="store_true", help="Keep findings for the next relevant topic")
     parser.add_argument("--json", action="store_true")
 
 
 def run(args):
-    result = once(Path.cwd().resolve(), args.product)
-    result.pop("pending")
-    if args.unattended:
-        result["findings"] = []
+    if args.check_bindings:
+        import wiki
+        try:
+            result = wiki.check_bindings(Path.cwd(), args.product)
+        except (OSError, RuntimeError):
+            raise ValueError("Cannot read local setup. Review the Home Repo and registration map.") from None
+    else:
+        result = once(Path.cwd().resolve(), args.product)
+        result.pop("pending")
+        if args.unattended:
+            result["findings"] = []
     if args.json:
         print(json.dumps(result, ensure_ascii=False))
+    elif args.check_bindings:
+        if not args.unattended:
+            print(f"Local bindings · {result['checked']} checked · {len(result['unavailable'])} unavailable")
     elif not args.unattended:
         print(f"Wiki refresh · {len(result['changed'])} changed")
         for finding in result["findings"]:

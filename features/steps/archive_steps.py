@@ -1,5 +1,6 @@
 import os
 import shutil
+import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -44,12 +45,143 @@ def build_archive(ctx):
 def archive_contents(ctx):
     assert ctx.build.returncode == 0, ctx.build.stdout + ctx.build.stderr
     entries = (ctx.skill / INVENTORY).read_text("utf-8").splitlines()
-    expected = {f"{SKILL_DIR}/{name}" for name in [INVENTORY, *entries]}
-    expected.update({f"{SETUP_DIR}/SKILL.md", f"{SETUP_DIR}/agents/openai.yaml"})
-    expected.update({f"{REFRESH_DIR}/SKILL.md", f"{REFRESH_DIR}/agents/openai.yaml"})
+    expected = [f"{SKILL_DIR}/{name}" for name in [INVENTORY, *entries]]
+    for skill in (SETUP_DIR, REFRESH_DIR):
+        expected.extend([f"{skill}/SKILL.md", f"{skill}/agents/openai.yaml"])
     with ZipFile(ctx.archive) as archive:
-        names = archive.namelist()
-    assert sorted(names) == sorted(expected), names
+        assert archive.namelist() == expected, archive.namelist()
+        for name in expected:
+            assert archive.read(name) == (ctx.source / name).read_bytes(), name
+
+
+@given("a successful Lens archive build")
+def remember_good_archive(ctx):
+    build_archive(ctx)
+    archive_contents(ctx)
+    ctx.previous_archive = ctx.archive.read_bytes()
+
+
+def archive_access(ctx):
+    if os.name == "nt":
+        # Compare the complete DACL listing, including the inherited ACE flags.
+        return subprocess.run(
+            ["icacls", str(ctx.archive)], capture_output=True, check=True, timeout=30,
+        ).stdout
+    metadata = ctx.archive.stat()
+    return metadata.st_uid, metadata.st_gid, stat.S_IMODE(metadata.st_mode)
+
+
+@given("a Lens archive written directly into dist with local access settings")
+def directly_written_archive(ctx):
+    remember_good_archive(ctx)
+    staged_group = ctx.archive.stat().st_gid
+    ctx.archive.unlink()
+    ctx.archive.write_bytes(ctx.previous_archive)
+    if os.name == "posix":
+        groups = {os.getegid(), *os.getgroups()} - {staged_group}
+        if groups:
+            os.chown(ctx.archive, -1, min(groups))
+        ctx.archive.chmod(0o640)
+    ctx.previous_access = archive_access(ctx)
+
+
+@then("the rebuilt archive has changed and retains the previous access settings")
+def rebuilt_archive_access(ctx):
+    assert ctx.archive.read_bytes() != ctx.previous_archive
+    actual_access = archive_access(ctx)
+    assert actual_access == ctx.previous_access, (ctx.previous_access, actual_access)
+    assert_clean_dist(ctx)
+
+
+@when("I change source modification dates, including one before 1980")
+def change_source_dates(ctx):
+    os.utime(ctx.skill / "scripts/flow.py", (157766400, 157766400))  # 1975 UTC
+    os.utime(ctx.source / SETUP_DIR / "SKILL.md", (978307200, 978307200))  # 2001 UTC
+
+
+@then("the archive is byte-for-byte identical to the previous build")
+def unchanged_archive(ctx):
+    assert ctx.archive.read_bytes() == ctx.previous_archive
+
+
+@when("I change one packaged file")
+def change_packaged_file(ctx):
+    with (ctx.skill / "SKILL.md").open("ab") as payload:
+        payload.write(b"\nArchive retry test.\n")
+
+
+@when("I change one packaged file and interrupt the archive write")
+def interrupt_archive_write(ctx):
+    if os.name == "posix":
+        ctx.archive.chmod(0o600)
+    change_packaged_file(ctx)
+    script = """
+import runpy
+from zipfile import ZipFile
+
+open_member = ZipFile.open
+writes = 0
+
+def interrupt(self, name, mode="r", *args, **kwargs):
+    global writes
+    if mode == "w":
+        writes += 1
+        if writes == 4:
+            raise OSError("injected archive write error")
+    return open_member(self, name, mode, *args, **kwargs)
+
+ZipFile.open = interrupt
+runpy.run_path("tools/package.py", run_name="__main__")
+"""
+    ctx.build = subprocess.run(
+        [sys.executable, "-B", "-c", script], cwd=ctx.source,
+        capture_output=True, encoding="utf-8", timeout=30,
+    )
+
+
+@when("the rebuild cannot preserve the archive permissions")
+def deny_archive_permissions(ctx):
+    script = """
+import os, runpy
+from unittest.mock import patch
+
+target = "ctypes.WinDLL" if os.name == "nt" else "os.chmod"
+with patch(target, side_effect=PermissionError("injected permission error")):
+    runpy.run_path("tools/package.py", run_name="__main__")
+"""
+    ctx.build = subprocess.run(
+        [sys.executable, "-B", "-c", script], cwd=ctx.source,
+        capture_output=True, encoding="utf-8", timeout=30,
+    )
+
+
+def assert_clean_dist(ctx):
+    contents = list(ctx.archive.parent.iterdir())
+    assert contents == [ctx.archive], contents
+
+
+@then("the builder explains how to retry and keeps the previous archive intact")
+def protected_archive(ctx):
+    assert ctx.build.returncode != 0 and "injected permission error" in ctx.build.stderr, ctx.build
+    assert "fresh checkout" in ctx.build.stderr and "Traceback" not in ctx.build.stderr, ctx.build
+    unchanged_archive(ctx)
+    assert_clean_dist(ctx)
+
+
+@then("the injected write error leaves the previous archive intact and clears staging")
+def preserved_archive(ctx):
+    output = ctx.build.stdout + ctx.build.stderr
+    assert ctx.build.returncode != 0 and "OSError: injected archive write error" in output, output
+    unchanged_archive(ctx)
+    assert_clean_dist(ctx)
+
+
+@then("the retry publishes a different archive and clears staging")
+def successful_archive_retry(ctx):
+    assert ctx.archive.read_bytes() != ctx.previous_archive
+    if os.name == "posix":
+        assert ctx.archive.stat().st_mode & 0o777 == 0o600
+    assert_clean_dist(ctx)
 
 
 def extract_archive(ctx):

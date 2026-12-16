@@ -182,6 +182,28 @@ class TicketDeliveryTest(unittest.TestCase):
         return self.scoped("accept-ticket", "save", "--by", reviewer, "--result",
                            "Reopened the saved registry with zero products and repositories.", fails=fails)
 
+    def test_named_dispatch_selects_the_second_ready_ticket(self):
+        self.prepare()
+        work = self.definitions()
+        work["tickets"]["reject"]["needs"] = []
+        self.write_work(work)
+        self.scoped("tickets")
+        self.handoff()
+        self.assertEqual(self.states(), {"save": "ready", "reject": "ready"})
+        self.assertEqual(json.loads(self.scoped("dispatch"))["ticket"]["id"], "save")
+        preview = json.loads(self.scoped("dispatch", "reject"))
+        self.assertTrue(preview["preview"])
+        self.assertEqual(preview["ticket"]["id"], "reject")
+        self.assertEqual(json.loads(self.flow("dispatch", "reject", "--journey", "register")), preview)
+        literal = self.cli("flow.py", "dispatch", "--journey", "register", "--", "delivery", "--help", fails=True)
+        self.assertIn("No matching ready ticket", literal)
+        self.assertFalse(list(self.journey.rglob("dispatch-*.json")))
+        assigned = json.loads(self.scoped("dispatch", "reject", "--implementer", "Worker"))
+        self.assertEqual(assigned["ticket"], preview["ticket"])
+        receipt, = self.journey.rglob("dispatch-*.json")
+        self.assertEqual(receipt.name, "dispatch-reject.json")
+        self.assertEqual(json.loads(receipt.read_bytes()), assigned["pstack"])
+
     def test_local_tickets_use_current_observed_proof_to_unlock_dependencies(self):
         self.prepare()
         definitions = self.definitions()
@@ -227,7 +249,7 @@ class TicketDeliveryTest(unittest.TestCase):
             self.assertNotIn(private, brief)
 
         self.assertEqual(self.states(), {"save": "ready", "reject": "blocked"})
-        self.scoped("dispatch", "reject", fails=True)
+        self.assertIn("No matching ready ticket", self.scoped("dispatch", "reject", fails=True))
         first = json.loads(self.scoped("dispatch", "--implementer", "Worker"))
         self.assertEqual(first["ticket"]["id"], "save")
         self.assertEqual(first["examples"], {"success": CASES["success"]})

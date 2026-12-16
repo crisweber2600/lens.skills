@@ -43,6 +43,38 @@ class WorkflowSettingsTest(unittest.TestCase):
     def propose(self, settings, *options, code=0):
         return self.command(*options, "workflow-propose", "-", data=json.dumps(settings), code=code)
 
+    def test_devin_workflow_reproposal_binds_approval_and_recovery(self):
+        settings = {"version": 1}
+        devin = ("--harness", "devin")
+        skill = self.root / ".agents/skills/lens-flow/SKILL.md"
+        skill.parent.mkdir(parents=True)
+        skill.write_bytes((SCRIPTS.parent / "SKILL.md").read_bytes())
+        first = self.propose(settings, *devin)
+        codex = self.propose(settings)
+        proposal = self.propose(settings, *devin)
+        revision = proposal["revision"]
+        self.assertEqual(len({first["revision"], codex["revision"], revision}), 3)
+        self.assertNotIn("harness", codex)
+        self.assertEqual(proposal["harness"], "devin")
+        self.assertIn("AGENTS.md", proposal["message"])
+        state, = (self.root / ".lens").rglob("workflow.json")
+        pending = state.read_bytes()
+        self.assertIn("harness", self.command("workflow-approve", revision, code=1).lower())
+        self.assertIn("Stale", self.command(*devin, "workflow-approve", first["revision"], code=1))
+        self.assertEqual(state.read_bytes(), pending)
+        damaged = json.loads(pending)
+        self.assertEqual(damaged.pop("harness"), "devin")
+        state.write_text(json.dumps(damaged), encoding="utf-8")
+        self.assertIn("Stale workflow context", self.command("workflow-approve", revision, code=1))
+        self.assertFalse(self.settings.exists())
+        state.write_bytes(pending)
+        hooks = self.command(*devin, "workflow-approve", revision)["hooks"]
+        self.assertEqual((hooks["harness"], hooks["status"]), ("devin", "configured"), hooks)
+        saved = {path: path.read_bytes() for path in (state, self.settings, self.root / "AGENTS.md")}
+        self.assertIn("harness", self.command("workflow-resume", code=1).lower())
+        self.assertEqual({path: path.read_bytes() for path in saved}, saved)
+        self.assertFalse((self.root / ".codex").exists())
+
     def register_fixture(self, products, revision="abc"):
         (self.root / "lens-repositories.json").write_text(json.dumps({
             "version": 1, "revision": revision, "products": products, "repositories": [],

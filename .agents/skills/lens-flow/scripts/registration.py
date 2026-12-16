@@ -16,9 +16,17 @@ import remotes
 from inventory import DEFAULT_TRUNK, LocalGit, inspect_path, valid_trunk
 
 
+DEVIN_GUIDANCE = "For Devin, Lens adds instructions to AGENTS.md and leaves project hooks unchanged."
+
+
 def require(condition, message):
     if not condition:
         raise ValueError(message)
+
+
+def require_harness(draft, harness):
+    expected = draft.get("harness", "codex")
+    require(expected == harness, f"This draft uses the {expected} harness. Retry with --harness {expected}.")
 
 
 def digest(value):
@@ -300,6 +308,9 @@ class Registration:
         self.map_path = home / "lens-repositories.json"
         root = home / ".lens"
         self.folder = private_dir(private_dir(private_dir(root, topic), "setup"), actor)
+        # Use an extended spelling only for I/O inside the validated private actor directory.
+        if os.name == "nt" and self.folder.is_absolute() and re.fullmatch("[A-Za-z]:", self.folder.drive):
+            self.folder = Path("\\\\?\\" + str(self.folder))
         self.state = self.folder / "draft.json"
         self.bindings = root / ".setup" / (actor + ".json")
 
@@ -503,4 +514,6 @@ def revision(draft):
         fields += ("sources", "roots", "clones")
     if "trunks" in draft:
         fields += ("trunks",)
+    if "harness" in draft:
+        fields += ("harness",)
     return digest(encode([draft[field] for field in fields]))

@@ -17,6 +17,8 @@ Keep the same lowercase topic slug throughout. Files under `.lens/<slug>/` are l
 
 Use the user's selected Home Repo. For initial setup or adding repositories use the sibling [Setup Lens](../setup-lens/SKILL.md). Keep standalone work possible without a map. For a mapped Home Repo, identify the relevant product by name or ID and use `--product` on `start` or the first `status`. Honor a saved binding. Ask only when the target is ambiguous.
 
+Before starting in a fresh clone with a shared map, [check local checkout bindings](../setup-lens/SKILL.md#check-a-fresh-clone). A refresh can change the tracked wiki even when checkouts are missing. In Devin, keep `--harness devin` before the action on `setup_lens.py` only. Always check delivery with `flow complete`. Lens installs no Devin Stop hook.
+
 Read the [wiki guide](references/wiki.md) before asking discovery questions. Setup, start, resume and verified delivery refresh local Git and reviewed evidence. Check the relevant product page, shared technical overview, source, current work, planned changes and approved decisions. Use the sibling [Lens Refresh](../lens-refresh/SKILL.md) to reconcile changed behavior, open PRs, deployment evidence or gaps. Keep intent and observed code separate. Surface a discrepancy or migration recommendation with its evidence when it matters. Never infer a release from a merge.
 
 ## Use the methods in this folder

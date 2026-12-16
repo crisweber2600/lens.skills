@@ -45,12 +45,14 @@ import os
 import re
 import sys
 from datetime import datetime
+from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 
 sys.dont_write_bytecode = True  # Keep cache files out of the installed scripts tree.
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-
-import frontmatter  # noqa: E402
+# Always use this bundle's helper, even when the caller already imported a module named frontmatter.
+spec = spec_from_file_location("frontmatter", Path(__file__).resolve().with_name("frontmatter.py"))
+frontmatter = module_from_spec(spec)
+spec.loader.exec_module(frontmatter)
 
 NAME = "ideas.md"
 OLD_NAME = ".memlog.md"
@@ -185,7 +187,8 @@ def cmd_open(args) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p = argparse.ArgumentParser(prog=Path(__file__).name, description=__doc__,
+                                formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--project-root", type=Path, default=None, help="optional project folder; kept for compatibility")
     sub = p.add_subparsers(dest="cmd", required=True)
 

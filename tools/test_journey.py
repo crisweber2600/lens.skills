@@ -1,15 +1,118 @@
 """Run the human approval protocol through the same CLI in fresh processes."""
+import io
+import os
 import json
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import chdir, redirect_stdout
 from pathlib import Path
+from unittest.mock import patch
 
 import yaml
 
 FLOW = Path(__file__).resolve().parents[1] / ".agents/skills/lens-flow/scripts/flow.py"
+
+
+class SessionWriter(unittest.TestCase):
+    def test_bundled_writer_uses_its_local_helper_without_another_interpreter(self):
+        temp = self.enterContext(tempfile.TemporaryDirectory(prefix="lens session "))
+        folder = Path(temp) / "notes"
+        self.enterContext(patch.object(sys, "path", [str(FLOW.parent), *sys.path]))
+        import flow
+
+        output = io.StringIO()
+        before = sys.path[:]
+        with patch.dict(sys.modules, frontmatter=None), redirect_stdout(output), \
+                patch.object(subprocess, "run", side_effect=AssertionError("Started a child process")):
+            flow.ideas(folder, "start", "--topic", "Café", "--goal", "Read this")
+            flow.ideas(folder, "add", "--type", "idea", "--by", "user", "--text", "Line one\nLine two")
+            flow.ideas(folder, "set", "--key", "status", "--value", "complete")
+            self.assertIsNone(sys.modules["frontmatter"])
+        self.assertEqual(before, sys.path)
+        self.assertEqual([json.loads(line)["entries"] for line in output.getvalue().splitlines()], [0, 1, 1])
+        _, header, body = (folder / "ideas.md").read_text("utf-8").split("---", 2)
+        self.assertEqual(yaml.safe_load(header)["status"], "complete")
+        self.assertIn("(idea by user) Line one Line two", body)
+
+    def test_malformed_log_reports_the_writer_error_without_appending(self):
+        temp = self.enterContext(tempfile.TemporaryDirectory(prefix="lens session "))
+        log = Path(temp) / ".lens/notes/ideas.md"
+        log.parent.mkdir(parents=True)
+        log.write_bytes(b"missing header")
+        result = subprocess.run([sys.executable, "-B", FLOW, "note", "notes", "user", "idea", "new"],
+                                cwd=temp, capture_output=True, encoding="utf-8")
+        self.assertEqual(1, result.returncode)
+        self.assertIn("has no frontmatter", result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+        self.assertEqual(log.read_bytes(), b"missing header")
+
+
+class Snapshot(unittest.TestCase):
+    def test_failed_copy_can_retry_without_publishing_partial_bytes(self):
+        self.enterContext(patch.object(sys, "path", [str(FLOW.parent), *sys.path]))
+        import journey
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        (folder / "prototype.md").write_text("Trial", encoding="utf-8")
+        source = folder / "prototype/sample.bin"
+        source.parent.mkdir()
+        source.write_bytes(b"approved prototype")
+        revision = journey.snapshot(folder, required=False, save=False)
+        archive = folder / "snapshots" / revision
+        original = Path.open
+
+        class Interrupted(io.BytesIO):
+            def read(self, size=-1):
+                if self.tell():
+                    raise OSError("interrupted copy")
+                return super().read(3)
+
+        for stream, error in ((Interrupted(b"approved prototype"), OSError),
+                              (io.BytesIO(b"concurrent change"), ValueError)):
+            reads = 0
+
+            def changed(path, *args, **kwargs):
+                nonlocal reads
+                if path == source:
+                    reads += 1
+                    if reads == 2:
+                        return stream
+                return original(path, *args, **kwargs)
+
+            with patch.object(Path, "open", changed), self.assertRaises(error):
+                journey.snapshot(folder, required=False)
+            self.assertFalse(archive.exists())
+            self.assertEqual(list(archive.parent.iterdir()), [])
+        with patch.object(journey.os, "link", side_effect=OSError("hard links unavailable")):
+            self.assertEqual(revision, journey.snapshot(folder, required=False))
+        self.assertEqual((archive / "prototype/sample.bin").read_bytes(), source.read_bytes())
+
+    def test_concurrent_snapshots_must_match_and_never_replace_a_published_copy(self):
+        self.enterContext(patch.object(sys, "path", [str(FLOW.parent), *sys.path]))
+        import journey
+        for other in (b"original", b"different"):
+            folder = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+            (folder / "prototype.md").write_bytes(b"original")
+            revision = journey.snapshot(folder, required=False, save=False)
+            archive = folder / "snapshots" / revision
+            rename = journey.os.rename
+
+            def publish_first(source, target):
+                self.assertEqual(target, archive)
+                archive.mkdir()
+                (archive / "prototype.md").write_bytes(other)
+                rename(source, target)
+
+            with patch.object(journey.os, "rename", publish_first):
+                if other == b"original":
+                    self.assertEqual(journey.snapshot(folder, required=False), revision)
+                else:
+                    with self.assertRaisesRegex(ValueError, "Saved prototype differs"):
+                        journey.snapshot(folder, required=False)
+            self.assertEqual((archive / "prototype.md").read_bytes(), other)
+            self.assertEqual(list(archive.parent.iterdir()), [archive])
 
 
 class Journey(unittest.TestCase):
@@ -112,7 +215,13 @@ class Journey(unittest.TestCase):
         self.approve("journey")
         self.command("handoff", *scope, fails=True)
         self.approve("architecture")
-        self.command("present", "save", "development", fails=True)
+        self.command("tickets", *scope)
+        for message in (self.command("status", *scope),
+                        self.command("present", "save", "development", fails=True)):
+            self.assertIn("independent review", message)
+            self.assertNotIn("decision-review.json", message)
+        self.assertFalse((folder / "decision-review.json").exists())
+        self.assertFalse((folder / "approvals/development.json").exists())
         self.review()
         self.command("handoff", *scope, fails=True)
         self.approve("development")
@@ -132,6 +241,46 @@ class Journey(unittest.TestCase):
         self.command("handoff", *scope, fails=True)
         self.assertEqual(self.read()["decisions"]["replace"]["answer"], "")
         print("Only the reviewed journey reached the brief. Changed controls and affected decisions blocked reuse.")
+
+    def test_scenarios_match_any_duplicate_and_reject_in_plan_order(self):
+        folder = self.prepare()
+        scenarios = folder / "scenarios.feature"
+        feature, success, boundary = scenarios.read_text("utf-8").split("Scenario: ")
+        wrong_success = success.replace("When Mark", "When Skip")
+        scenarios.write_text(feature + "Scenario: " + wrong_success +
+                             "Scenario: " + boundary.removesuffix(" Then No marker\n") +
+                             "Scenario: " + success.replace(" Given", "\tGiven"),
+                             "utf-8")
+        self.assertIn("in Scenario: boundary.", self.command("present", "save", "journey", fails=True))
+        scenarios.write_text(feature + "Scenario: " + wrong_success +
+                             "Scenario: " + boundary.removesuffix(" Then No marker\n"), "utf-8")
+        self.assertIn("in Scenario: success.", self.command("present", "save", "journey", fails=True))
+        scenarios.write_text(feature + "Scenario: " + wrong_success +
+                             "Scenario: " + boundary + "Scenario: " + success + "Scenario: " + wrong_success,
+                             "utf-8")
+        self.approve("journey")
+
+    def test_checkpoint_preserves_binary_snapshot_and_rejects_truncated_archive(self):
+        folder = self.prepare()
+        scope = ("--journey", "save")
+        sample = bytes(range(256)) * 5000
+        (folder / "prototype/sample.bin").write_bytes(sample)
+        checkpoint = (*scope, "--step", "try", "--version", "first", "--next", "Try again")
+        self.command("checkpoint", *checkpoint)
+        saved = json.loads(self.command("restore", *scope))
+        self.assertFalse(saved["changed"])
+        archived = Path(saved["saved_prototype"]) / "prototype/sample.bin"
+        self.assertEqual(archived.read_bytes(), sample)
+        archived.write_bytes(sample[:-1])
+        pointer = (folder / "checkpoint.json").read_bytes()
+        self.assertIn("Saved prototype differs.", self.command("checkpoint", *checkpoint, fails=True))
+        self.assertEqual((folder / "checkpoint.json").read_bytes(), pointer)
+        self.assertEqual(archived.read_bytes(), sample[:-1])
+        self.assertIn("Saved prototype changed.", self.command("restore", *scope, fails=True))
+        archived.unlink()
+        self.assertIn("Saved prototype differs.", self.command("checkpoint", *checkpoint, fails=True))
+        self.assertFalse(archived.exists())
+        self.assertEqual((folder / "checkpoint.json").read_bytes(), pointer)
 
     def test_continuity(self):
         folder = self.prepare()
@@ -159,6 +308,52 @@ class Journey(unittest.TestCase):
         self.command("checkpoint", *scope, "--step", "mark", "--version", "third", "--next", "Retry",
                      "--watch", ".lens/marker/journeys/foreign/prototype.md", fails=True)
         print("Restored original mock line 27, detected both revisions and rejected foreign scope.")
+
+    def test_status_rereads_before_reusing_checkpoint_plan(self):
+        self.enterContext(patch.object(sys, "path", [str(FLOW.parent), *sys.path]))
+        import flow
+
+        path = self.topic / "plan.yaml"
+        before = path.read_bytes()
+        after = before.replace(b"Line number", b"Page number")
+        stat = path.stat()
+        (self.root / "source.txt").write_bytes(b"watched")
+        self.command("checkpoint", "--step", "Read the draft", "--version", "first",
+                     "--next", "Compare the answer", "--watch", "source.txt")
+        pointer = (self.topic / "checkpoint.json").read_bytes()
+        original = flow.sources
+
+        def check_sources(folder, names):
+            if edit:
+                path.write_bytes(after)
+                os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+            return original(folder, names)
+
+        for edit, answer in ((False, "Line number"), (True, "Page number")):
+            output = io.StringIO()
+            with self.subTest(edit=edit), chdir(self.root), redirect_stdout(output), \
+                    patch.object(sys, "argv", [str(FLOW), "status", "marker"]), \
+                    patch.object(flow, "sources", check_sources), \
+                    patch.object(yaml, "safe_load", wraps=yaml.safe_load) as parse:
+                flow.main()
+                loads = [a.args[0] for a in parse.call_args_list if "Return to a selected line" in a.args[0]]
+                self.assertEqual(loads, [before.decode(), after.decode()] if edit else [before.decode()])
+                self.assertIn("Resume Read the draft · first · Next Compare the answer", output.getvalue())
+                self.assertIn(f"answer: {answer}", output.getvalue())
+                self.assertEqual(path.read_bytes(), after if edit else before)
+                self.assertEqual(path.stat().st_size, stat.st_size)
+                self.assertEqual(path.stat().st_mtime_ns, stat.st_mtime_ns)
+                self.assertEqual((self.topic / "checkpoint.json").read_bytes(), pointer)
+                changed = ["decisions or scope"] if edit else []
+                self.assertEqual(json.loads(self.command("restore"))["changed"], changed)
+
+    def test_checkpoint_status_without_plan(self):
+        (self.topic / "plan.yaml").unlink()
+        self.command("checkpoint", "--step", "Read the ideas", "--version", "first", "--next", "Choose one")
+        output = self.command("status")
+        self.assertIn("Resume Read the ideas · first · Next Choose one", output)
+        self.assertIn("Brainstorm", output)
+        self.assertEqual(json.loads(self.command("restore"))["changed"], [])
 
     def test_draft_and_edited_prerequisite(self):
         folder = self.prepare()

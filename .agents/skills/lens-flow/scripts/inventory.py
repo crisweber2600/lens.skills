@@ -53,15 +53,15 @@ class LocalGit:
         if Path(top).resolve() != root.resolve():
             raise ValueError("Git did not resolve to the registered checkout.")
 
-    def command(self, *args):
+    def command(self, *args, input=None):
         return subprocess.run(
             [self.git, "--no-optional-locks", "--no-pager", "-c", "core.fsmonitor=false", *args],
             cwd=self.root, env=self.env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-            timeout=15, check=False,
+            input=input, timeout=15, check=False,
         )
 
-    def run(self, *args):
-        result = self.command(*args)
+    def run(self, *args, input=None):
+        result = self.command(*args, input=input)
         if result.returncode:
             raise ValueError("A read-only Git discovery command failed.")
         return result.stdout
@@ -375,21 +375,26 @@ def discover(folder: Path, home: Path) -> tuple[dict[str, dict], dict[str, list[
             candidates[directory.relative_to(root).as_posix()] = evidence
         if not descend:
             continue
+        children = []
         try:
-            children = list(directory.iterdir())
+            with os.scandir(directory) as entries:
+                for entry in entries:
+                    name = entry.name.casefold()
+                    if entry.name.startswith(".") or name in SKIP_DIRECTORIES:
+                        continue
+                    try:
+                        is_directory = entry.is_dir(follow_symlinks=False)
+                    except OSError:
+                        continue
+                    if is_directory:
+                        child = directory / entry.name
+                        if child != excluded_home:
+                            children.append((child, name not in BUILD_DIRECTORIES))
         except OSError:
             continue
-        for child in children:
-            if (
-                child != excluded_home
-                and not child.name.startswith(".")
-                and child.name.casefold() not in SKIP_DIRECTORIES
-            ):
-                try:
-                    _entry(child, stat.S_IFDIR)
-                except (OSError, ValueError):
-                    continue
-                pending.append((child, child.name.casefold() not in BUILD_DIRECTORIES))
+        # Use the listing only to find candidates. Each directory is checked
+        # afresh before inspection, and a failed listing contributes no children.
+        pending.extend(children)
 
     return dict(sorted(candidates.items())), _propose(root, candidates)
 

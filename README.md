@@ -6,7 +6,7 @@ Lens is a set of three skills for your coding harness. Start with a problem, try
 
 ## Install Lens in another project
 
-You need Git, Python 3.11 or newer, and a harness that loads skills from `.agents/skills/`, such as Codex. For Python dependencies, use `uv` or an environment with PyYAML 6 installed. The [BMad, Matt Pocock and PStack methods](.agents/skills/lens-flow/methods/SOURCES.md) ship with Lens. You don't need to install any global skills.
+You need Git, Python 3.11 or newer, and a harness that loads skills from `.agents/skills/`. Codex, [Devin CLI](https://docs.devin.ai/cli/extensibility/skills/overview) and [Devin Cloud](https://docs.devin.ai/product-guides/skills) use the same ZIP. For Python dependencies, use `uv` or an environment with PyYAML 6 installed. The [BMad, Matt Pocock and PStack methods](.agents/skills/lens-flow/methods/SOURCES.md) ship with Lens. You don't need to install any global skills.
 
 ### 1. Build the installation ZIP
 
@@ -19,6 +19,10 @@ python tools/package.py
 ```
 
 The script prints the path to `dist\lens-flow.zip`. Use this archive for installation. GitHub's **Download ZIP** contains the full source tree and the build script.
+
+The same ordered files and bytes produce a repeatable ZIP with the same Python and compression tools. Checkout timestamps don't affect it. A failed build leaves the previous ZIP in place, so check for a successful exit before installing an update.
+
+When replacing a ZIP, the builder checks the owner, group and permissions. It also checks the access control list on Linux (POSIX ACL) and Windows (NTFS discretionary ACL). Other Unix systems get owner, group and mode checks only. If a custom policy prevents a match, build in a fresh checkout and keep the old ZIP until you can verify access to the new one.
 
 ### 2. Extract into the Home Repo
 
@@ -35,6 +39,16 @@ Look for `setup-lens`, `lens-flow` and `lens-refresh`. The ZIP already includes 
 
 For a manual install, copy those three folders together into `.agents/skills/`. When upgrading, preserve any local edits and replace the three Lens folders together. Keep other skills and your `.lens/` sessions in place.
 
+**On Linux**, from a checkout of this repository, build and extract into a new Git Home Repo. Use a Python 3.11+ environment with PyYAML 6 for this example.
+
+```sh
+python tools/package.py
+git init ../my-home
+python -m zipfile -e dist/lens-flow.zip ../my-home
+cd ../my-home
+python -B .agents/skills/lens-flow/scripts/flow.py methods
+```
+
 Keep personal notes and proof out of commits. Lens creates local ignore rules for its working folders. Add `.lens/` to the Home Repo's `.gitignore` for project-wide coverage. Review `git status` before sharing the map, wiki or settings.
 
 ### 3. Verify the installation
@@ -45,23 +59,25 @@ From the Home Repo root, run the following command. The first run can download P
 uv run --no-project --python python --script .agents/skills/lens-flow/scripts/flow.py methods
 ```
 
-If Python already has PyYAML 6, you can run `python .agents/skills/lens-flow/scripts/flow.py methods` instead. Expect a list of bundled paths including `methods/pocock/grill-with-docs/METHOD.md`. If a file is missing, restore the full package. Open the Home Repo in a new Codex chat so it discovers the skills.
+If Python already has PyYAML 6, you can run `python .agents/skills/lens-flow/scripts/flow.py methods` instead. Expect a list of bundled paths including `methods/pocock/grill-with-docs/METHOD.md`. If a file is missing, restore the full package. Open the Home Repo in a new session.
+
+For Devin CLI, run `devin skills list --trigger user` there and look for all three names below. For Devin Cloud, make the three installed skill folders available in the connected repository and check the skill picker. A local ZIP on your laptop won't appear in a separate workspace.
 
 ## Try your first journey
 
-Enter these prompts in **chat**. You can use your own idea and pause after any step. Lens handles the files and command-line helpers.
+Enter these prompts in **chat**. Pick the skill name for your client in place of the Codex examples. You can use your own idea and pause after any step. Lens handles the files and command-line helpers.
 
-| Skill | When to use it |
-| --- | --- |
-| `$setup-lens` | Make Lens the default in the Home Repo, register checkouts, build the wiki, prepare Aspire where applicable and configure tracking and PStack. |
-| `$lens-flow` | Brainstorm, plan, prototype, build, verify or resume a named topic. |
-| `$lens-refresh` | Update the wiki from code and reviewed evidence. |
+| Codex | Devin CLI | Devin Cloud | When to use it |
+| --- | --- | --- | --- |
+| `$setup-lens` | `/setup-lens` | `@skills:setup-lens` | Register checkouts, build the wiki, prepare Aspire where applicable and configure tracking and PStack. |
+| `$lens-flow` | `/lens-flow` | `@skills:lens-flow` | Brainstorm, plan, prototype, build, verify or resume a named topic. |
+| `$lens-refresh` | `/lens-refresh` | `@skills:lens-refresh` | Update the wiki from code and reviewed evidence. |
 
 **Set up the workspace.** Start empty or ask Lens to [suggest groups from a folder](#set-up-a-home-repo). Review its proposal before approving it.
 
 > $setup-lens Start with an empty Home Repo. Keep tickets local and use the current session for PStack. I'll add repositories later.
 
-**Explore the problem.** After [setting up automatic guidance](#follow-lens-automatically), you can skip the skill name. Lens uses BMad brainstorming. Start with the situation you want to improve.
+**Explore the problem.** Once the session loads [the project guidance](#follow-lens-automatically), try an ordinary request. Lens uses BMad brainstorming. Start with the situation you want to improve.
 
 > I lose my place in long terminal transcripts. Help me explore ways to get back to where I stopped. Ask one question at a time.
 
@@ -97,6 +113,8 @@ Lens shows a draft grouped by product. You can change the selection or ask for c
 
 Only an explicit approval of the current draft saves registrations. Lens reopens `lens-repositories.json` to verify the result. Adding repositories preserves prior registrations. The map can be shared through Git. Local paths, approvals and recovery data stay in ignored setup directories under `.lens/`. Lens does not stage or push the map.
 
+**On a new machine or cloud workspace**, [check local bindings](#refresh-the-wiki) before starting a mapped topic or refreshing the wiki. Missing checkouts can cause tracked pages to change even if refresh exits with a warning. Ask Setup Lens to match each checkout by network origin, product and trunk. Review the new proposal and the resulting diff. A name alone cannot establish identity. Keep the original workspace to resume private topics and reopen proof.
+
 Discovery uses Git metadata, folder structure and local `package.json` file dependencies as clues. Folder scans skip hidden directories, linked paths and dependency trees. You can give Lens explicit checkout paths and HTTPS or SSH Git URLs. Supply likely local paths to find matching checkouts. Lens shows you the reuse choice or a proposed clone destination before you approve. Keep credentials out of URLs. HTTPS cloning uses isolated Git configuration with redirects disabled. Use an existing checkout or configured SSH access for a private source.
 
 ### Choose the working trunk
@@ -104,6 +122,27 @@ Discovery uses Git metadata, folder structure and local `package.json` file depe
 Setup proposes a working branch for each repository. Confirm where changes are integrated, even when that differs from the branch currently checked out. Existing maps default to `main`. To change a saved trunk ask Setup Lens to select the same checkout again, or use `set-trunk REVISION KEY BRANCH` on its pending draft and approve the new revision. The wiki and AppHost discovery follow that local branch. For a URL without a checkout, confirm the branch before cloning.
 
 ### Follow Lens automatically
+
+#### Devin CLI and Cloud
+
+For example, ask `/setup-lens Start empty and keep tracking local. Defer Aspire.` in Devin CLI. Approve the repository selection and workflow separately. Lens puts its instructions in the Home Repo's `AGENTS.md` and leaves existing hooks, overrides and client settings alone. Keep the whole Lens block within the [first 16,384 bytes](https://docs.devin.ai/onboard-devin/agents-md).
+
+From the Home Repo root, inspect the [project rules](https://docs.devin.ai/cli/extensibility/rules) with `devin rules show AGENTS`. If several rules have that name, run `devin rules list` and pass the Home rule's path exactly as printed. For example, use `devin rules show "Study Home/AGENTS.md"` if that is the listed path.
+
+In either case, check that `Location` points to the Home Repo's root `AGENTS.md`, `Activation` is `always-on`, and the displayed text includes the Lens block. A rule scoped to a subdirectory applies only there.
+
+If you run the helper yourself, put `--harness devin` before every `setup_lens.py` action, including workflow commands, retries and verification. Keep the original mode for an interrupted save. Switching a pending proposal requires a new review and approval. To defer service tooling, put `--skip-aspire` before both registration `approve` and any `resume`, even if adding nothing to an existing Home Repo.
+
+For an existing installation, these commands install and check just the Devin guidance without replaying setup.
+
+```sh
+python -B .agents/skills/lens-flow/scripts/setup_lens.py --harness devin hooks-install
+python -B .agents/skills/lens-flow/scripts/setup_lens.py --harness devin hooks-verify
+```
+
+Expect `hooks.status` to be `configured`, `harness` to be `devin` and `events` to be empty. This verifies the project file only. Resolve any `incomplete` warning and check again. Lens installs no Devin hooks. Use the ordinary Flow and Refresh commands. For delivery run [the proof checks](#from-stories-to-verified-tickets), including `flow complete`, in the workspace with the original evidence.
+
+#### Codex (default)
 
 Approving setup adds a short Lens instruction to the Home Repo's `AGENTS.md` and any active root `AGENTS.override.md`. It also adds three Codex project hooks in `.codex/hooks.json`. `SessionStart` points new and resumed sessions to the installed Lens Flow. `UserPromptSubmit` reminds the agent to follow it on each request. These two commands print fixed guidance and ignore the prompt. This works for empty Home Repos and workflow-only setup too.
 
@@ -219,7 +258,15 @@ Run `uv run --script $flow stages my-topic --journey my-journey`. Include `--rep
 
 The wiki separates Git structure and unmerged work from each product's plans, business rules, observed behavior and confirmed production releases. Local Git supplies revision history. The harness checks authoritative project sources and maintains `lens-evidence.json` with shareable facts and references. Review the changes before sharing. Keep personal paths and private conversations out of that file. Missing evidence can surface a discrepancy and keep an earlier approved rule or deployment visible while it is reconciled.
 
-Lens refreshes at registration, session start or return, and verified delivery. To refresh local inputs once, run the following from the Home Repo. Add `--product "Name"` for one product. A scheduler can run the same command with `--unattended`. It leaves findings for the next relevant session. No background job is installed.
+In a fresh clone, check for missing local checkouts first. Add `--product "Name"` to limit either command to one product.
+
+```sh
+python -B .agents/skills/lens-flow/scripts/refresh.py --check-bindings --json
+```
+
+This read-only check verifies each selected checkout's identity and the commit on its configured local branch. It skips file discovery. Check the `checked` count and look up any `unavailable` IDs in `lens-repositories.json`. Exit 2 means there are warnings. Review the bindings with Setup Lens before continuing. Exit 1 indicates failure. Even a clean check leaves source review and wiki freshness open.
+
+Lens refreshes at registration, session start or return, and verified delivery. To update local inputs once, run the following from the Home Repo. A scheduler can run the same command with `--unattended`. It leaves findings for the next relevant session. No background job is installed.
 
 ```powershell
 python -B .agents/skills/lens-flow/scripts/refresh.py --json
@@ -233,7 +280,7 @@ Try [one journey at a time](.agents/skills/lens-flow/references/journey.md). Sty
 
 Lens flags a default that would add work without helping your goal. It explains why, recommends a scoped exception and suggests a useful check. Your decision travels with that topic. For example, Aspire and OpenTelemetry are application defaults. For Lens itself, the proof is a clean installation, a real conversation and a working handoff.
 
-To pause, just stop. In the next chat, say “Use $lens-flow to resume my transcript idea.” If the skill list predates this project, point Codex to [the skill](.agents/skills/lens-flow/SKILL.md).
+To pause, just stop. In the next chat, say “Use Lens Flow to resume my transcript idea.” If the skill list predates this project, point the agent to [the skill](.agents/skills/lens-flow/SKILL.md).
 
 ## What carries over
 

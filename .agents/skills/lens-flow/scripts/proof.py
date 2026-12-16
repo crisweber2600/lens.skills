@@ -77,6 +77,13 @@ def read_json(path):
     return mapping(json.loads(data.decode("utf-8"), object_pairs_hook=unique_fields), str(path)), checksum(data)
 
 
+def required_record(folder, name, missing):
+    try:
+        return read_json(file_at(folder, name))
+    except FileNotFoundError:
+        raise FileNotFoundError(missing) from None
+
+
 def write(folder, name, data):
     directory = folder / "verification"
     directory.mkdir(exist_ok=True, mode=0o700)
@@ -106,7 +113,9 @@ def timestamp(receipt, field):
 
 def current_receipt(folder, case, fingerprint, source_hashes, *, integrated=False):
     path = f"integration/{case}.json" if integrated else f"{case}.json"
-    receipt, digest = read_json(file_at(folder, path))
+    missing = (f"Repeat check and attest with --integrated for {case} after ticket acceptance."
+               if integrated else f"No receipt for {case}. Run check for this example first.")
+    receipt, digest = required_record(folder, path, missing)
     require(
         receipt.get("case") == case and receipt.get("brief") == fingerprint
         and receipt.get("cwd") == str(Path.cwd())
@@ -394,7 +403,9 @@ def observed_case(folder, plan, case, fingerprint, source_hashes, dependencies=N
     if dependencies is not None:
         require(receipt.get("prerequisites", {}) == dependencies, "Ticket prerequisites changed. Repeat the check.")
     name = observation_name(case, receipt)
-    record, sha256 = read_json(file_at(folder, f"verification/{name}"))
+    action = "attest --integrated" if integrated else "attest"
+    record, sha256 = required_record(folder, f"verification/{name}",
+                                     f"Observe the result of {case} and use {action} for the current run.")
     require(record.get("scope") == scope(folder, plan, fingerprint) and record.get("receipt") == digest
             and record.get("check") == receipt and record.get("case") == case,
             f"{case} observation belongs to a different scope or receipt.")
@@ -430,9 +441,6 @@ def run(args, folder, plan, fingerprint, source_hashes, *, accepted=None, prereq
     require(examples, "No reviewed cases in this scope.")
     required = {name: item["digest"] for name, item in accepted.items()} if accepted else None
     for case in examples:
-        if accepted:
-            require((folder / "integration" / f"{case}.json").is_file(),
-                    f"Repeat check and attest with --integrated for {case} after ticket acceptance.")
         receipt, data, sha256 = observed_case(folder, plan, case, fingerprint, source_hashes,
                                               required, integrated=bool(accepted))
         receipts[case] = receipt
@@ -445,7 +453,8 @@ def run(args, folder, plan, fingerprint, source_hashes, *, accepted=None, prereq
     key = checksum(encoded(binding))
     basename = f"verified-{key}"
     if args.action in ("report", "complete"):
-        final, _ = read_json(file_at(folder, f"verification/{basename}.json"))
+        final, _ = required_record(folder, f"verification/{basename}.json",
+                                   "Get an independent review of the current evidence and record it with finish.")
         require(all(final.get(k) == v for k, v in binding.items()),
                 "Saved review does not match the current scope and observations.")
         review = mapping(final.get("review"), "saved review")

@@ -6,10 +6,12 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / ".agents/skills/lens-flow/scripts"))
 
+import inventory
 from inventory import discover, inspect_checkout
 
 
@@ -53,6 +55,18 @@ class InventoryTests(unittest.TestCase):
         })
         for relative, evidence in candidates.items():
             self.assertEqual(inspect_checkout(self.root, relative), evidence)
+
+    def test_discovery_skips_regular_files_without_path_validation(self):
+        self.repository("project")
+        ordinary_file = self.root / "notes.txt"
+        ordinary_file.touch()
+
+        with patch.object(inventory, "_entry", wraps=inventory._entry) as checked_entry:
+            candidates, proposed = discover(self.root, self.home)
+
+        self.assertEqual(candidates, {"project": inspect_checkout(self.root, "project")})
+        self.assertEqual(proposed, {"project": ["project"]})
+        self.assertNotIn(ordinary_file.resolve(), [call.args[0] for call in checked_entry.call_args_list])
 
     def test_checkout_identity_ignores_commit_and_rejects_replacements(self):
         checkout = self.repository("workspace")
@@ -108,12 +122,12 @@ class InventoryTests(unittest.TestCase):
 
     @unittest.skipUnless(sys.platform == "win32", "Tests case-insensitive Windows Git metadata lookup")
     def test_uppercase_git_marker_is_discovered_on_windows(self):
-        checkout = self.repository("case")
-        marker = checkout / "temporary"
-        (checkout / ".git").rename(marker)
-        marker.rename(checkout / ".GIT")
+        checkout = self.root / "case"
+        (checkout / ".GIT").mkdir(parents=True)
         if not (checkout / ".git").is_dir():
             self.skipTest("The temporary directory uses case-sensitive name lookup")
+        git(checkout, "init", "--quiet")
+        self.assertIn(".GIT", [entry.name for entry in checkout.iterdir()])
         candidates, _ = discover(self.root, self.home)
         self.assertEqual(candidates, {"case": inspect_checkout(self.root, "case")})
 

@@ -5,10 +5,11 @@ import os
 import re
 import subprocess
 import tempfile
+from collections import Counter
 from pathlib import Path
 
 import apphosts
-from inventory import DEFAULT_TRUNK, _folder
+from inventory import DEFAULT_TRUNK, LocalGit, _folder
 from polyglot import runtime
 from registration import digest, encode, local, read_map, require, unique_fields
 import wiki_documents as documentation
@@ -46,9 +47,14 @@ def _read(path):
         return None
     if not safe.is_file():
         raise ValueError("Expected a local wiki file.")
+    limit = 16 * 1024 * 1024
     with safe.open("rb") as stream:
-        raw = stream.read(16 * 1024 * 1024 + 1)
-    if len(raw) > 16 * 1024 * 1024:
+        # Avoid allocating the full limit for every small binding and wiki page.
+        size = min(os.fstat(stream.fileno()).st_size, limit)
+        raw = stream.read(size + 1)
+        if len(raw) > size:  # The file grew. Keep the same one-byte overrun check.
+            raw += stream.read(limit - size)
+    if len(raw) > limit:
         raise ValueError("Wiki file exceeds the supported size.")
     return raw
 
@@ -191,17 +197,35 @@ def _bindings(home, warn):
     return bindings
 
 
+def _bound_path(identifier, bindings):
+    matches = bindings.get(identifier, [])
+    if len(matches) != 1:
+        raise ValueError("Expected one local checkout binding.")
+    path, identity = matches[0]
+    return discover_checkout(path, identity)
+
+
+def _name_suffixes(repositories):
+    """Disambiguate within this view, even if only one of the namesakes is unavailable."""
+    if len(repositories) < 2:
+        return {}
+    labels = {key: " ".join(repo["name"].split()).casefold() for key, repo in repositories.items()}
+    counts = Counter(labels.values())
+    return {key: f" (ID {key})" for key, label in labels.items() if counts[label] > 1 and KEY.fullmatch(key)}
+
+
 def _checkouts(repositories, bindings, warn):
     checkouts = {}
+    suffixes = None
     for identifier, repo in repositories.items():
-        matches = bindings.get(identifier, [])
         try:
-            if len(matches) != 1:
-                raise ValueError
-            path, identity = matches[0]
-            checkouts[identifier] = Checkout(discover_checkout(path, identity), repo.get("trunk", DEFAULT_TRUNK))
+            checkouts[identifier] = Checkout(_bound_path(identifier, bindings), repo.get("trunk", DEFAULT_TRUNK))
         except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired):
-            warn(f"Repository {_plain(repo['name'])} has no verified readable local {_plain(repo.get('trunk', DEFAULT_TRUNK))}. Check its binding and configured branch.")
+            if suffixes is None:
+                suffixes = _name_suffixes(repositories)
+            warn(f"Repository {_plain(repo['name'])} has no verified readable local "
+                 f"{_plain(repo.get('trunk', DEFAULT_TRUNK))}. Check its binding and configured branch."
+                 f"{suffixes.get(identifier, '')}")
     return checkouts
 
 
@@ -213,8 +237,8 @@ def _source_paths(lines, heading, paths):
             lines.append(f"- {len(paths) - 40} additional paths are in the Git tree.")
 
 
-def _repository_page(repo, checkout, review, discovery):
-    directories, extensions, entrypoints, architecture, migrations = source_groups(checkout.paths)
+def _repository_page(repo, checkout, review, discovery, groups):
+    directories, extensions, entrypoints, architecture, migrations = groups
     lines = [
         f"# {_plain(repo['name'])}", "",
         f"Local {_plain(checkout.trunk)} at {_code(checkout.revision)} contains {len(checkout.paths)} discoverable tracked files.", "",
@@ -367,10 +391,7 @@ def _service_map(home, product, members, discovery, lines, finding, warn):
                      for repo, path in sorted(remaining))
 
 
-def refresh(home: Path, *, product: str | None = None, documents=None) -> dict:
-    """Refresh the shared wiki once. Callers serialize refresh writers for a Home Repo."""
-    home = _folder(home)
-    _, registration = read_map(home / "lens-repositories.json")
+def _scope(registration, product):
     products = registration["products"]
     repositories = {item["id"]: item for item in registration["repositories"]}
     if not all(KEY.fullmatch(key) for key in (*products, *repositories)):
@@ -385,11 +406,42 @@ def refresh(home: Path, *, product: str | None = None, documents=None) -> dict:
             raise ValueError("No registered product matches that selection.")
     if product is not None:
         repositories = {key: value for key, value in repositories.items() if selected[0] in value["products"]}
+    return products, repositories, selected
+
+
+def check_bindings(home, product=None):
+    """Check local identity and trunk only. Never open a wiki or create a setup session."""
+    home = _folder(home)
+    fingerprint, registration = read_map(home / "lens-repositories.json")
+    require(fingerprint is not None, "Run Setup Lens in this Home Repo first.")
+    require(product is None or product.strip(), "Choose a registered product.")
+    _, repositories, _ = _scope(registration, product)
+    warnings, available, unavailable = [], [], []
+    bindings = _bindings(home, warnings.append) if repositories else {}
+    for identifier, repo in repositories.items():
+        try:
+            git = LocalGit(_bound_path(identifier, bindings))
+            git.trunk_revision(repo.get("trunk", DEFAULT_TRUNK))
+        except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired):
+            unavailable.append(identifier)
+            warnings.append(f"Repository {identifier} unavailable. Check the local binding and working trunk.")
+        else:
+            available.append(identifier)
+    return {"checked": len(repositories), "available": available, "unavailable": unavailable, "warnings": warnings}
+
+
+def refresh(home: Path, *, product: str | None = None, documents=None) -> dict:
+    """Refresh the shared wiki once. Callers serialize refresh writers for a Home Repo."""
+    home = _folder(home)
+    _, registration = read_map(home / "lens-repositories.json")
+    products, repositories, selected = _scope(registration, product)
 
     changed, findings, warnings = [], [], []
+    warned = set()
 
     def warn(message):
-        if message not in warnings:
+        if message not in warned:
+            warned.add(message)
             warnings.append(message)
 
     wiki = local(home / "wiki")
@@ -415,6 +467,7 @@ def refresh(home: Path, *, product: str | None = None, documents=None) -> dict:
         input_data = {"deployments": None}
 
     checkouts = _checkouts(repositories, _bindings(home, warn) if repositories else {}, warn)
+    missing = len(checkouts) < len(repositories)
     if documents is not None:
         require(isinstance(documents, list) and documents, "Provide one or more source reviews.")
         drafts = {}
@@ -432,6 +485,7 @@ def refresh(home: Path, *, product: str | None = None, documents=None) -> dict:
                 require(relative in changed, f"Could not save {relative}. Inspect the existing files.")
     reviews, pending = documentation.collect(home, repositories, checkouts, selected, _read, _json, warn)
     discovery = apphosts.discover(checkouts)
+    groups = {key: source_groups(checkout.paths) for key, checkout in checkouts.items()}
     product_pages = {}
     for key in selected:
         label = products[key]
@@ -450,25 +504,30 @@ def refresh(home: Path, *, product: str | None = None, documents=None) -> dict:
             for rows in features.values():
                 rows["invalid_deployment"] = True
 
+        seen = set()
+
         def finding(kind, message):
-            record = {"product": key, "kind": kind, "message": " ".join(message.split())}
-            if record not in findings:
-                findings.append(record)
+            message = " ".join(message.split())
+            if (kind, message) not in seen:
+                seen.add((kind, message))
+                findings.append({"product": key, "kind": kind, "message": message})
 
         if not members:
             lines.extend(("", "No repositories are registered for this product."))
         _service_map(home, key, members, discovery, lines, finding, warn)
+        suffixes = _name_suffixes(members) if missing else {}
         for identifier, repo in sorted(members.items()):
             checkout = checkouts.get(identifier)
-            lines.extend(("", f"## {_plain(repo['name'])}", ""))
+            suffix = "" if checkout else suffixes.get(identifier, "")
+            lines.extend(("", f"## {_plain(repo['name'])}{suffix}", ""))
             if (checkout or _readable_page(wiki, identifier)):
                 lines.append(f"[Technical overview](../repositories/{identifier}.md)")
             if not checkout:
                 lines.append(f"Local {_plain(repo.get('trunk', DEFAULT_TRUNK))} is unavailable for discovery.")
-                finding("discrepancy", f"Check the configured working trunk and binding for {repo['name']}.")
+                finding("discrepancy", f"Check the configured working trunk and binding for {repo['name']}.{suffix}")
             else:
                 documentation.render(lines, reviews.get((identifier, key)), True, _plain, _code)
-                *_, migrations = source_groups(checkout.paths)
+                *_, migrations = groups[identifier]
                 for path in migrations:
                     finding("migration", f"Review {repo['name']} path {path} at {checkout.revision} for sharing. Leave it in place until a migration is approved.")
             for (repository, feature), rows in sorted(features.items()):
@@ -489,7 +548,8 @@ def refresh(home: Path, *, product: str | None = None, documents=None) -> dict:
         if "wiki/approved-intent.json" not in changed:
             return {"changed": changed, "findings": findings, "warnings": warnings}
     for identifier, checkout in sorted(checkouts.items()):
-        page = _repository_page(repositories[identifier], checkout, reviews.get((identifier, None)), discovery)
+        page = _repository_page(repositories[identifier], checkout, reviews.get((identifier, None)),
+                                discovery, groups[identifier])
         _write(home, f"wiki/repositories/{identifier}.md", page, changed, warn)
     for identifier, page in sorted(product_pages.items()):
         _write(home, f"wiki/products/{identifier}.md", page, changed, warn)
@@ -502,8 +562,11 @@ def refresh(home: Path, *, product: str | None = None, documents=None) -> dict:
         if not products:
             lines.append("No products are registered.")
         lines.extend(("", "## Repositories", ""))
+        suffixes = _name_suffixes(repositories) if missing else {}
         for key, repo in sorted(repositories.items()):
             name = _plain(repo["name"])
+            if key not in checkouts:
+                name += suffixes.get(key, "")
             if key in checkouts or _readable_page(wiki, key):
                 detail = "Code and verification" if key in checkouts else f"Local {_plain(repo.get('trunk', DEFAULT_TRUNK))} unavailable"
                 lines.append(f"- [{name}](repositories/{key}.md) · {detail}")

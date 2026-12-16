@@ -13,6 +13,7 @@ import subprocess
 import sys
 import uuid
 from datetime import datetime, timezone
+from functools import lru_cache
 from graphlib import TopologicalSorter
 from pathlib import Path
 
@@ -37,9 +38,17 @@ def require(condition, message):
 
 
 def ideas(folder, action, *args):
+    from runpy import run_path
+
     script = BMAD / "scripts/ideas.py"
-    subprocess.run([sys.executable, "-B", script, "--project-root", Path.cwd(), action,
-                    "--folder", folder, *args], check=True)
+    writer = run_path(str(script))["main"]
+    argv = ["--project-root", Path.cwd(), action, "--folder", folder, *args]
+    try:
+        status = writer([str(arg) for arg in argv])
+    except SystemExit as error:  # argparse rejects invalid arguments.
+        status = error.code
+    if status:
+        raise subprocess.CalledProcessError(status, [sys.executable, "-B", script, *argv])
 
 
 def session(name):
@@ -130,7 +139,7 @@ def next_step(plan):
             return f"Complete the example and its proof method: {name}."
 
 
-def brief_for(folder, plan_text, args, reviewed=None):
+def brief_for(folder, plan_text, args, reviewed, plan):
     topic = folder.parent.parent if reviewed else folder
     log = (topic / "ideas.md").read_text("utf-8")
     header = yaml.safe_load(re.split(r"^---$", log, maxsplit=2, flags=re.M)[1])
@@ -151,8 +160,8 @@ def brief_for(folder, plan_text, args, reviewed=None):
         require(args.action == "status", message)
         print(message)
         return
-    base = "snapshots/" + yaml.safe_load(plan_text)["journey"]["snapshot"] if reviewed else ""
-    work = tickets.instructions(yaml.safe_load(plan_text)["delivery"]) if reviewed else ""
+    base = "snapshots/" + plan["journey"]["snapshot"] if reviewed else ""
+    work = tickets.instructions(plan["delivery"]) if reviewed else ""
     scope = (f"# {header['topic']}\n\n{header['goal']}\n\n[Brainstorm](ideas.md)" if not reviewed else
              f"# {folder.name}\n\nUse the approved [prototype]({base}/prototype.md), [logic]({base}/logic.mmd) "
              f"and [scenarios]({base}/scenarios.feature) in this folder. Match the approved steps, controls and "
@@ -180,11 +189,13 @@ def checkout_for(folder, root, key):
         record = json.loads(binding.read_bytes())
         require(record["home"] == str(root) and record["topic"] == topic.name and
                 record["product"] in repo["products"], "Repository does not belong to this product.")
+        product = record["product"]
     else:
         require(len(data["products"]) == 1, "Bind the topic to its product first.")
+        product = next(iter(data["products"]))
     matches = _bindings(root, lambda warning: None).get(key, [])
     require(len(matches) == 1, "Resolve this repository's local binding through Setup Lens.")
-    return discover_checkout(*matches[0])
+    return product, matches[0], discover_checkout(*matches[0])
 
 
 def sibling_worktree(root, name, sibling):
@@ -214,6 +225,8 @@ def sources(folder, paths):
     root = Path.cwd().resolve()
     result = {}
     worktrees = {}
+    checkouts = {}
+    reused = set()
     for name in paths:
         anchor = root
         if name.startswith("worktree:"):
@@ -224,7 +237,11 @@ def sources(folder, paths):
             file = anchor.joinpath(*proof.relative_components(relative))
         elif name.startswith("repo:"):
             _, key, relative = name.split(":", 2)
-            anchor = checkout_for(folder, root, key)
+            if key in checkouts:
+                reused.add(key)
+            else:
+                checkouts[key] = checkout_for(folder, root, key)
+            _, _, anchor = checkouts[key]
             file = anchor.joinpath(*proof.relative_components(relative))
         else:
             file = root / name
@@ -241,6 +258,10 @@ def sources(folder, paths):
         require(local(file).is_file(), f"Expected a project source file: {name}")
         with file.open("rb") as stream:
             result[name] = hashlib.file_digest(stream, "sha256").hexdigest()
+    for key in reused:
+        # A matching path alone cannot establish the same product and repository identity.
+        require(checkout_for(folder, root, key) == checkouts[key],
+                "The product or repository binding changed while reading watched sources.")
     return result
 
 
@@ -327,13 +348,18 @@ def run(args):
         return continuity.checkpoint(folder, args, sources)
     if args.action == "restore":
         return continuity.restore(folder, sources, args.revision)
+    decode_plan = yaml.safe_load
     if args.action == "status":
-        continuity.restore(folder, sources, summary=True)
+        # Both reads are of this topic's plan. Reread after the watched files, and
+        # reuse the parse only for identical text within this status invocation.
+        decode_plan = lru_cache(maxsize=1)(yaml.safe_load)
+        continuity.restore(folder, sources, summary=True, decode_plan=decode_plan)
+        plan_path = local(plan_path)
     if not plan_path.exists() and args.action == "status":
         print("Brainstorm", (folder / "ideas.md").read_text("utf-8"), sep="\n")
         return
     raw = plan_path.read_text("utf-8")
-    plan = yaml.safe_load(raw)
+    plan = decode_plan(raw)
     todo = next_step(plan)
     if args.action in ("tracker", "complete"):
         require(all("depends_on" not in item or item["depends_on"] == continuity.basis(plan["decisions"], name)
@@ -352,7 +378,8 @@ def run(args):
     if scoped:
         plan = journey.selection(folder, plan)
         todo = next_step(plan)
-        raw = yaml.safe_dump(plan, sort_keys=False, allow_unicode=True)
+        if args.action == "status":
+            raw = yaml.safe_dump(plan, sort_keys=False, allow_unicode=True)
         if args.action in ("present", "approve"):
             return journey.decide(folder, plan, args, next_step)
         if args.action == "tickets":
@@ -386,7 +413,7 @@ def run(args):
             print("Next review", error)
             return
         raw = yaml.safe_dump(plan, sort_keys=False, allow_unicode=True)
-    brief = brief_for(folder, raw, args, reviewed)
+    brief = brief_for(folder, raw, args, reviewed, plan)
     if not brief:
         return
     path = local(folder / "brief.md")
@@ -408,7 +435,7 @@ def run(args):
         if current and "development" in plan["journey"]["approvals"]:
             packet["references"] = tickets.links(folder, packet)
             raw = yaml.safe_dump(plan, sort_keys=False, allow_unicode=True)
-            continuity.write_text(path, brief_for(folder, raw, args, reviewed))
+            continuity.write_text(path, brief_for(folder, raw, args, reviewed, plan))
         print(f"Recorded {args.ref} against {args.ticket}.")
         return
     require(current, "Missing or stale brief. Review the plan and run handoff.")
@@ -535,11 +562,17 @@ def main():
     commands["check"].add_argument("--integrated", action="store_true")
     commands["check"].add_argument("case")
     commands["check"].add_argument("command", nargs=argparse.REMAINDER)
-    return run(parser.parse_args())
+    argv = sys.argv[1:]
+    # Python 3.11 cannot resume dispatch's optional positional after an option.
+    if sys.version_info[:2] == (3, 11) and argv[:1] == ["dispatch"] and "--" not in argv:
+        dispatch = actions.choices["dispatch"]
+        return run(dispatch.parse_intermixed_args(argv[1:], namespace=argparse.Namespace(action="dispatch")))
+    return run(parser.parse_args(argv))
 
 
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8")
+    sys.stderr.reconfigure(encoding="utf-8")
     try:
         sys.exit(main())
     except (OSError, ValueError, KeyError, TypeError, AttributeError, IndexError,

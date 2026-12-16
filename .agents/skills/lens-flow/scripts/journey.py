@@ -2,8 +2,10 @@
 
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
+import tempfile
 import uuid
 
 from continuity import ancestors, identity, key, progress, stamp
@@ -26,6 +28,29 @@ def content(folder, name):
     text = file_at(folder, name).read_text("utf-8").strip()
     require(text, f"Prepare {name} before presenting this stage.")
     return text
+
+
+def _publish_snapshot(archive, files, hashes):
+    """Publish one nonempty directory so readers never see a partially copied revision."""
+    with tempfile.TemporaryDirectory(dir=archive.parent) as temporary:
+        staged = private_dir(Path(temporary), "contents")
+        for name, source in files.items():
+            parent = staged
+            for part in Path(name).parts[:-1]:
+                parent = private_dir(parent, part)
+            target = local(staged / name)
+            digest = hashlib.sha256()
+            with source.open("rb") as original, target.open("xb") as output:
+                while block := original.read(1024 * 1024):
+                    digest.update(block)
+                    output.write(block)
+            require(digest.hexdigest() == hashes[name], "Prototype changed while saving. Retry the snapshot.")
+        try:
+            os.rename(staged, archive)
+        except OSError:
+            # A concurrent publisher may have won. The caller checks its entire revision.
+            if not local(archive).is_dir():
+                raise
 
 
 def snapshot(folder, *, required=True, save=True):
@@ -53,16 +78,11 @@ def snapshot(folder, *, required=True, save=True):
             hashes[name] = hashlib.file_digest(stream, "sha256").hexdigest()
     revision = key(hashes)
     if save:
-        archive = private_dir(private_dir(folder, "snapshots"), revision)
-        for name, source in files.items():
-            parent = archive
-            for part in Path(name).parts[:-1]:
-                parent = private_dir(parent, part)
-            target = local(archive / name)
-            if not target.exists():
-                with target.open("xb") as stream:
-                    stream.write(source.read_bytes())
-        require(snapshot(archive, required=required, save=False) == revision,
+        snapshots = private_dir(folder, "snapshots")
+        archive = local(snapshots / revision)
+        if not archive.exists():
+            _publish_snapshot(archive, files, hashes)
+        require(local(archive).is_dir() and snapshot(archive, required=False, save=False) == revision,
                 "Saved prototype differs. Preserve and inspect it.")
     return revision
 
@@ -140,18 +160,23 @@ def stage_inputs(folder, plan, stage, previous, validate):
                 re.search(r"-->|==>|-\.->", logic), "Show the business flow in a Mermaid flowchart.")
         bdd = content(folder, "scenarios.feature")
         require(re.search(r"(?m)^\s*Feature: .+", bdd), "Include the approved BDD feature.")
+        lines = [line.strip() for line in bdd.splitlines()]
+        scenarios = {tuple(lines[i:i + 4]) for i, line in enumerate(lines) if line.startswith("Scenario: ")}
         for name, example in plan["examples"].items():
-            expected = [f"{k.title()} {example[k]}" for k in ("given", "when", "then")]
-            lines = [line.strip() for line in bdd.splitlines()]
-            require(any(lines[i:i+4] == [f"Scenario: {name}", *expected] for i in range(len(lines))),
+            expected = (f"Scenario: {name}", *(f"{k.title()} {example[k]}" for k in ("given", "when", "then")))
+            require(expected in scenarios,
                     f"Use the reviewed Given, When and Then in Scenario: {name}.")
         payload.update(prototype=snapshot(folder, save=False), plan=plan)
     elif stage == "architecture":
         payload["architecture"] = content(folder, "architecture.md")
     elif stage == "development":
         # The independent decision review must be current before the user authorizes development.
-        review = json.loads(local(folder / "decision-review.json").read_bytes())
-        require(review["inputs"] == review_key(folder, plan, previous) and review.get("accepted") is True,
+        try:
+            review = json.loads(local(folder / "decision-review.json").read_bytes())
+        except FileNotFoundError:
+            review = None
+        require(isinstance(review, dict) and review.get("accepted") is True
+                and review.get("inputs") == review_key(folder, plan, previous),
                 "Obtain an accepted independent review of the current design first.")
         payload["review"] = review
     return key(payload)

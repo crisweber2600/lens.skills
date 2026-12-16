@@ -186,12 +186,16 @@ class ProofCLITest(unittest.TestCase):
         (self.journey / "evidence").mkdir()
         (self.home / "trial.py").write_text(TRIAL, encoding="utf-8")
 
+        self.assertIn("No receipt for success", self.scoped("report", status=1).stderr)
         failure = self.check("boundary", "An incorrect expected error", status=1)
         self.assertIn(STALE, failure["output"])
         failed_report = self.scoped("attest", "boundary", self.manifest("failed", {}), status=1)
         self.assertIn("boundary needs a current successful command receipt", failed_report.stderr)
         success = self.check("success")
-        self.assertIn("verification", self.scoped("report", status=1).stderr)
+        missing = self.scoped("report", status=1).stderr
+        self.assertIn("attest", missing)
+        self.assertIn("success", missing)
+        self.assertNotIn(str(self.journey), missing)
         boundary = self.check("boundary")
         archived = self.journey / "attempts/boundary" / f"{failure['run']}.json"
         self.assertEqual(json.loads(archived.read_bytes()), failure)
@@ -221,7 +225,13 @@ class ProofCLITest(unittest.TestCase):
                                      run=success["run"], review="The reopened empty registry is visible."))
         review_manifest = self.manifest("review", review)
         wiki.unlink()
-        self.assertIn("verified-", self.scoped("report", status=1).stderr)
+        for action in ("report", "complete"):
+            blocked = self.scoped(action, status=1)
+            self.assertIn("independent review", blocked.stderr)
+            self.assertIn("finish", blocked.stderr)
+            self.assertNotIn(str(self.journey), blocked.stderr)
+            self.assertNotIn("Lens verified", blocked.stdout)
+        self.assertFalse(list((self.journey / "verification").glob("verified-*")))
         self.assertFalse(wiki.exists())
         self.scoped("finish", review_manifest)
         board = json.loads(self.scoped("board").stdout)
