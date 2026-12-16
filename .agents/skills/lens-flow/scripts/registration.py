@@ -300,6 +300,9 @@ class Registration:
         self.map_path = home / "lens-repositories.json"
         root = home / ".lens"
         self.folder = private_dir(private_dir(private_dir(root, topic), "setup"), actor)
+        # Use an extended spelling only for I/O inside the validated private actor directory.
+        if os.name == "nt" and self.folder.is_absolute() and re.fullmatch("[A-Za-z]:", self.folder.drive):
+            self.folder = Path("\\\\?\\" + str(self.folder))
         self.state = self.folder / "draft.json"
         self.bindings = root / ".setup" / (actor + ".json")
 

@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -89,6 +90,46 @@ class RegistrationTest(unittest.TestCase):
         self.command("approve", self.command("empty")["revision"])
         self.git(self.root, "init", "-q", "source")
         return self.command("scan", str(self.root / "source"))["revision"]
+
+    @unittest.skipUnless(os.name == "nt", "requires Windows drive paths")
+    def test_deep_private_stages_publish_to_the_original_home(self):
+        # Keep the actor directory and shared setup paths below MAX_PATH.
+        if not re.fullmatch("[A-Za-z]:", self.root.drive) or len(str(self.root)) >= 124:
+            self.skipTest("Needs a short temporary directory on a local Windows drive")
+        name = "d" * (124 - len(str(self.root)))
+        self.git(self.root, "init", "-q", name)
+        self.home = self.root / name
+        self.map = self.home / self.map.name
+        self.git(self.root, "init", "-q", "source")
+        source = self.root / "source"
+        proposal = self.command("scan", str(source))
+        revision = proposal["revision"]
+        actor, = (self.home / ".lens/setup/setup").glob("*/draft.json")
+        stage = actor.with_name(revision + ".part")
+        self.assertLess(len(str(actor)), 260)
+        self.assertGreater(len(str(stage)), 260)
+        long_stage = Path("\\\\?\\" + str(stage))
+        self.addCleanup(long_stage.unlink, missing_ok=True)
+
+        self.command("approve", revision, fault="before", code=81)
+        approved = json.loads(actor.read_bytes())
+        self.assertEqual(approved["status"], "saving")
+        self.assertEqual(self.command("resume")["revision"], revision)
+        self.assertEqual(self.command("verify")["selection"], proposal["selection"])
+        self.assertEqual(json.loads(self.map.read_bytes()), approved["write"]["target"])
+        bindings = self.home / ".lens/.setup" / (actor.parent.name + ".json")
+        binding, = json.loads(bindings.read_bytes()).values()
+        self.assertEqual(binding["path"], str(source))
+        self.assertFalse(long_stage.exists())
+
+        settings = {"version": 1}
+        workflow = self.command("workflow-propose", json.dumps(settings))
+        workflow_stage = actor.with_name(workflow["revision"] + ".workflow-part")
+        self.assertGreater(len(str(workflow_stage)), 260)
+        self.addCleanup(Path("\\\\?\\" + str(workflow_stage)).unlink, missing_ok=True)
+        self.command("workflow-approve", workflow["revision"])
+        self.assertEqual(self.command("workflow-verify")["settings"], settings)
+        self.assertEqual(json.loads((self.home / "lens-workflow.json").read_bytes()), settings)
 
     def test_private_data_stays_untracked_with_existing_rules(self):
         rules = self.home / ".lens/.gitignore"
