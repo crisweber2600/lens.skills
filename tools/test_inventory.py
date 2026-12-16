@@ -122,12 +122,12 @@ class InventoryTests(unittest.TestCase):
 
     @unittest.skipUnless(sys.platform == "win32", "Tests case-insensitive Windows Git metadata lookup")
     def test_uppercase_git_marker_is_discovered_on_windows(self):
-        checkout = self.repository("case")
-        marker = checkout / "temporary"
-        (checkout / ".git").rename(marker)
-        marker.rename(checkout / ".GIT")
+        checkout = self.root / "case"
+        (checkout / ".GIT").mkdir(parents=True)
         if not (checkout / ".git").is_dir():
             self.skipTest("The temporary directory uses case-sensitive name lookup")
+        git(checkout, "init", "--quiet")
+        self.assertIn(".GIT", [entry.name for entry in checkout.iterdir()])
         candidates, _ = discover(self.root, self.home)
         self.assertEqual(candidates, {"case": inspect_checkout(self.root, "case")})
 
