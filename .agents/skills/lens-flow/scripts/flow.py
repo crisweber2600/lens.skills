@@ -562,7 +562,12 @@ def main():
     commands["check"].add_argument("--integrated", action="store_true")
     commands["check"].add_argument("case")
     commands["check"].add_argument("command", nargs=argparse.REMAINDER)
-    return run(parser.parse_args())
+    argv = sys.argv[1:]
+    # Python 3.11 cannot resume dispatch's optional positional after an option.
+    if sys.version_info[:2] == (3, 11) and argv[:1] == ["dispatch"] and "--" not in argv:
+        dispatch = actions.choices["dispatch"]
+        return run(dispatch.parse_intermixed_args(argv[1:], namespace=argparse.Namespace(action="dispatch")))
+    return run(parser.parse_args(argv))
 
 
 if __name__ == "__main__":
