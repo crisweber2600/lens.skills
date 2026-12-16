@@ -250,6 +250,84 @@ class WikiTest(unittest.TestCase):
             key = self.products[product]
             self.assertEqual(result["pending"][key], pending[key])
 
+    def test_unavailable_namesakes_remain_distinct_within_each_wiki_scope(self):
+        shared_path, alpha_path = "private-shared/web", "private-alpha/web"
+        for path in (shared_path, alpha_path):
+            self.git(self.root, "init", "-q", "-b", "main", path)
+        draft = self.cli("setup_lens.py", "scan", str(self.root))
+        selected = self.cli("setup_lens.py", "select", draft["revision"],
+                            json.dumps({shared_path: ["Alpha", "Beta"], alpha_path: ["Alpha"]}))
+        self.cli("setup_lens.py", "--skip-aspire", "approve", selected["revision"])
+        mapping_path = self.home / "lens-repositories.json"
+        map_bytes = mapping_path.read_bytes()
+        mapping = json.loads(map_bytes)
+        self.products = {label: key for key, label in mapping["products"].items()}
+        alpha, beta = (self.products[label] for label in ("Alpha", "Beta"))
+        shared, = [row["id"] for row in mapping["repositories"] if beta in row["products"]]
+        alpha_only, = [row["id"] for row in mapping["repositories"] if beta not in row["products"]]
+        ids = (shared, alpha_only)
+
+        def assert_distinct(lines):
+            self.assertEqual(2, len(lines), lines)
+            for identifier in ids:
+                self.assertEqual(1, sum(identifier in line for line in lines), lines)
+            for line in lines:
+                self.assertEqual(1, sum(identifier in line for identifier in ids), line)
+                for path in (shared_path, alpha_path):
+                    self.assertNotIn(path.split("/")[0], line)
+
+        self.assert_bindings(self.refresh("--check-bindings", status=2), [], ids)
+        full = self.refresh(status=2)
+        assert_distinct(full["warnings"])
+        pending_path = self.home / ".lens/.refresh/pending.json"
+        pending = json.loads(pending_path.read_bytes())
+        self.assertEqual(["discrepancy", "discrepancy"], [row["kind"] for row in pending[alpha]])
+        assert_distinct([row["message"] for row in pending[alpha]])
+
+        index_path = self.home / "wiki/README.md"
+        index = index_path.read_text(encoding="utf-8")
+        rows = [line for line in index.splitlines() if line.startswith("- web")]
+        assert_distinct(rows)
+        self.assertTrue(all("](repositories/" not in line for line in rows))
+        alpha_page = self.product_page()
+        alpha_bytes = alpha_page.read_bytes()
+        assert_distinct([line for line in alpha_bytes.decode().splitlines() if line.startswith("## web")])
+
+        beta_page = self.product_page("Beta")
+        beta_bytes = beta_page.read_bytes()
+        scoped = self.refresh("--product", "Beta", status=2)
+        self.assertEqual(["Repository web has no verified readable local main. "
+                          "Check its binding and configured branch."], scoped["warnings"])
+        self.assertEqual(pending[beta], scoped["findings"])
+        self.assertEqual(pending, json.loads(pending_path.read_bytes()))
+        self.assertEqual(alpha_bytes, alpha_page.read_bytes())
+        self.assertEqual(beta_bytes, beta_page.read_bytes())
+        self.assertNotIn(alpha_only.encode(), beta_bytes)
+        self.assertEqual(index, index_path.read_text(encoding="utf-8"))
+
+        checkout = self.root / shared_path
+        self.git(checkout, "commit", "--allow-empty", "-qm", "First working trunk")
+        self.assert_bindings(self.refresh("--check-bindings", status=2), [shared], [alpha_only])
+        repaired = self.refresh("--product", "Alpha", status=2)
+        warning, = repaired["warnings"]
+        self.assertIn(alpha_only, warning)
+        self.assertNotIn(shared, warning)
+        technical = self.home / "wiki/repositories" / f"{shared}.md"
+        overview = technical.read_bytes()
+
+        self.git(checkout, "switch", "-qc", "topic")
+        self.git(checkout, "branch", "-D", "main")
+        assert_distinct(self.refresh("--product", "Alpha", status=2)["warnings"])
+        sections = alpha_page.read_text(encoding="utf-8").split("\n## ")[1:]
+        sections = [section for section in sections if section.startswith("web")]
+        assert_distinct([section.splitlines()[0] for section in sections])
+        shared_section, = [section for section in sections if shared in section.splitlines()[0]]
+        self.assertIn(f"[Technical overview](../repositories/{shared}.md)", shared_section)
+        self.assertEqual(overview, technical.read_bytes())
+        self.assertEqual(beta_bytes, beta_page.read_bytes())
+        self.assertEqual(pending, json.loads(pending_path.read_bytes()))
+        self.assertEqual(map_bytes, mapping_path.read_bytes())
+
     def test_wiki_file_size_limit_includes_bytes_added_after_sizing(self):
         self.enterContext(patch.object(sys, "path", [str(SCRIPTS), *sys.path]))
         import wiki

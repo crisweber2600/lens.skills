@@ -5,6 +5,7 @@ import os
 import re
 import subprocess
 import tempfile
+from collections import Counter
 from pathlib import Path
 
 import apphosts
@@ -204,13 +205,27 @@ def _bound_path(identifier, bindings):
     return discover_checkout(path, identity)
 
 
+def _name_suffixes(repositories):
+    """Disambiguate within this view, even if only one of the namesakes is unavailable."""
+    if len(repositories) < 2:
+        return {}
+    labels = {key: " ".join(repo["name"].split()).casefold() for key, repo in repositories.items()}
+    counts = Counter(labels.values())
+    return {key: f" (ID {key})" for key, label in labels.items() if counts[label] > 1 and KEY.fullmatch(key)}
+
+
 def _checkouts(repositories, bindings, warn):
     checkouts = {}
+    suffixes = None
     for identifier, repo in repositories.items():
         try:
             checkouts[identifier] = Checkout(_bound_path(identifier, bindings), repo.get("trunk", DEFAULT_TRUNK))
         except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired):
-            warn(f"Repository {_plain(repo['name'])} has no verified readable local {_plain(repo.get('trunk', DEFAULT_TRUNK))}. Check its binding and configured branch.")
+            if suffixes is None:
+                suffixes = _name_suffixes(repositories)
+            warn(f"Repository {_plain(repo['name'])} has no verified readable local "
+                 f"{_plain(repo.get('trunk', DEFAULT_TRUNK))}. Check its binding and configured branch."
+                 f"{suffixes.get(identifier, '')}")
     return checkouts
 
 
@@ -422,9 +437,11 @@ def refresh(home: Path, *, product: str | None = None, documents=None) -> dict:
     products, repositories, selected = _scope(registration, product)
 
     changed, findings, warnings = [], [], []
+    warned = set()
 
     def warn(message):
-        if message not in warnings:
+        if message not in warned:
+            warned.add(message)
             warnings.append(message)
 
     wiki = local(home / "wiki")
@@ -450,6 +467,7 @@ def refresh(home: Path, *, product: str | None = None, documents=None) -> dict:
         input_data = {"deployments": None}
 
     checkouts = _checkouts(repositories, _bindings(home, warn) if repositories else {}, warn)
+    missing = len(checkouts) < len(repositories)
     if documents is not None:
         require(isinstance(documents, list) and documents, "Provide one or more source reviews.")
         drafts = {}
@@ -497,14 +515,16 @@ def refresh(home: Path, *, product: str | None = None, documents=None) -> dict:
         if not members:
             lines.extend(("", "No repositories are registered for this product."))
         _service_map(home, key, members, discovery, lines, finding, warn)
+        suffixes = _name_suffixes(members) if missing else {}
         for identifier, repo in sorted(members.items()):
             checkout = checkouts.get(identifier)
-            lines.extend(("", f"## {_plain(repo['name'])}", ""))
+            suffix = "" if checkout else suffixes.get(identifier, "")
+            lines.extend(("", f"## {_plain(repo['name'])}{suffix}", ""))
             if (checkout or _readable_page(wiki, identifier)):
                 lines.append(f"[Technical overview](../repositories/{identifier}.md)")
             if not checkout:
                 lines.append(f"Local {_plain(repo.get('trunk', DEFAULT_TRUNK))} is unavailable for discovery.")
-                finding("discrepancy", f"Check the configured working trunk and binding for {repo['name']}.")
+                finding("discrepancy", f"Check the configured working trunk and binding for {repo['name']}.{suffix}")
             else:
                 documentation.render(lines, reviews.get((identifier, key)), True, _plain, _code)
                 *_, migrations = groups[identifier]
@@ -542,8 +562,11 @@ def refresh(home: Path, *, product: str | None = None, documents=None) -> dict:
         if not products:
             lines.append("No products are registered.")
         lines.extend(("", "## Repositories", ""))
+        suffixes = _name_suffixes(repositories) if missing else {}
         for key, repo in sorted(repositories.items()):
             name = _plain(repo["name"])
+            if key not in checkouts:
+                name += suffixes.get(key, "")
             if key in checkouts or _readable_page(wiki, key):
                 detail = "Code and verification" if key in checkouts else f"Local {_plain(repo.get('trunk', DEFAULT_TRUNK))} unavailable"
                 lines.append(f"- [{name}](repositories/{key}.md) · {detail}")
