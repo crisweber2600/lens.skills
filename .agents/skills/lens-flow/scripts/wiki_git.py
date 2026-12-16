@@ -13,6 +13,7 @@ from inventory import DEFAULT_TRUNK, LocalGit, _folder, inspect_checkout, inspec
 REVISION = re.compile(r"(?:[a-f0-9]{40}|[a-f0-9]{64})\Z")
 MAX_BLOB = 512 * 1024
 BATCH_SIZE = 16  # At most 8 MiB of eligible blob bodies per cat-file process.
+UNSAFE_PATH = re.compile(r"[\x00-\x1f\\:]")
 MIGRATION_NAMES = {"agents.md", "contributing.md", "claude.md", "copilot-instructions.md"}
 ARCHITECTURE_NAMES = {
     "cargo.toml", "compose.yaml", "compose.yml", "dockerfile", "go.mod",
@@ -46,16 +47,17 @@ def discover_checkout(path, identity):
 
 
 def public_path(path):
-    if not isinstance(path, str) or not path or "\\" in path or any(ord(c) < 32 for c in path):
+    if not isinstance(path, str) or not path or UNSAFE_PATH.search(path):
         return False
-    parts = PurePosixPath(path).parts
-    return (
-        bool(parts) and PurePosixPath(path).as_posix() == path
-        and all(part not in {"/", ".", ".."} and ":" not in part for part in parts)
-        and all(part.casefold() not in {
-            ".git", ".lens", "node_modules", "vendor", ".venv", "__pycache__",
-        } and not part.casefold().startswith(".env") for part in parts)
-    )
+    item = PurePosixPath(path)
+    if not item.parts or item.as_posix() != path:
+        return False
+    for part in item.parts:
+        name = part.casefold()
+        if name in {"/", ".", "..", ".git", ".lens", "node_modules", "vendor", ".venv", "__pycache__"} \
+                or name.startswith(".env"):
+            return False
+    return True
 
 
 class Checkout(LocalGit):
@@ -65,8 +67,8 @@ class Checkout(LocalGit):
         self.revision = self.trunk_revision(trunk)
         self._blobs = {}
         self._texts = {}
-        self.paths = self._tree(self.revision)
-        self._trees = {self.revision: self.paths}
+        self.paths = self._trunk_paths()
+        self._history = {}
         branches = self.run(
             "for-each-ref", "--no-merged=" + self.revision, "--format=%(refname)%09%(objectname)",
             "refs/heads", "refs/remotes",
@@ -87,8 +89,8 @@ class Checkout(LocalGit):
             )
         return self._ancestors[revision]
 
-    def _tree(self, revision):
-        tree = self.run("ls-tree", "-rzl", "--full-tree", revision)
+    def _trunk_paths(self):
+        tree = self.run("ls-tree", "-rzl", "--full-tree", self.revision)
         paths = {}
         for record in tree.split(b"\0"):
             if not record:
@@ -99,7 +101,7 @@ class Checkout(LocalGit):
                 path = raw_path.decode("utf-8", errors="replace")
                 if path.encode("utf-8") == raw_path and public_path(path):
                     paths[path] = mode
-                    if revision == self.revision and int(size) <= MAX_BLOB:
+                    if int(size) <= MAX_BLOB:
                         self._blobs[path] = oid.decode("ascii")
         return paths
 
@@ -134,12 +136,23 @@ class Checkout(LocalGit):
     def has_paths(self, revision, paths):
         if not paths:
             return True
-        if revision not in self._trees:
+        if revision == self.revision:
+            return all(path in self.paths for path in paths)
+        if revision not in self._history:
             try:
-                self._trees[revision] = self._tree(revision)
+                # Historical evidence needs exact membership only. Keep Git's raw names
+                # private and validate just the cited paths, without looking up blob sizes.
+                tree = self.run("ls-tree", "-rz", "--full-tree", revision)
+                self._history[revision] = {
+                    row.partition(b"\t")[2] for row in tree.split(b"\0")
+                    if row.startswith((b"100644 blob ", b"100755 blob "))
+                }
             except ValueError:
-                self._trees[revision] = {}
-        return all(path in self._trees[revision] for path in paths)
+                self._history[revision] = set()
+        try:
+            return all(public_path(path) and path.encode("utf-8") in self._history[revision] for path in paths)
+        except UnicodeEncodeError:
+            return False
 
 
 def _batch_texts(raw, expected):

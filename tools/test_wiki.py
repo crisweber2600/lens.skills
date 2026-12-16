@@ -570,6 +570,28 @@ class WikiTest(unittest.TestCase):
         self.assertIn("wiki/releases.json", result["changed"])
         self.assertIn(f"production revision ` {second} `", page.read_text(encoding="utf-8"))
 
+    def test_historical_citations_match_only_exact_public_regular_files(self):
+        name = "src/café [1].py"
+        self.commit("historical files", {name: "pass", ".env.local": "ignored", "other.txt": "unrelated"})
+        blob = self.git(self.repo, "rev-parse", "HEAD:other.txt")
+        for mode, path in (("120000", "link"), ("100755", "script")):
+            self.git(self.repo, "update-index", "--add", "--cacheinfo", f"{mode},{blob},{path}")
+        self.git(self.repo, "commit", "-qm", "historical modes")
+        old = self.git(self.repo, "rev-parse", "HEAD")
+        (self.repo / name).unlink()
+        current = self.commit("advance trunk", {"current.py": "pass"})
+        self.enterContext(patch.object(sys, "path", [str(SCRIPTS), *sys.path]))
+        import wiki_git
+        checkout = wiki_git.Checkout(self.repo)
+        self.assertTrue(checkout.contains(old))
+        self.assertFalse(checkout.has_paths(current, [name]))
+        with patch.object(wiki_git, "public_path", wraps=wiki_git.public_path) as checked:
+            self.assertTrue(checkout.has_paths(old, [name, "script"]))
+        self.assertNotIn("other.txt", [call.args[0] for call in checked.call_args_list])
+        for missing in ("current.py", "src", "link", ".env.local", "src/*.py", name.upper()):
+            with self.subTest(missing=missing):
+                self.assertFalse(checkout.has_paths(old, [name, missing]))
+
     def test_missing_intent_and_malformed_deployments(self):
         revision = self.commit("initial", {"src/main.py": "print('initial')"})
         self.register(["Alpha", "Beta"])
