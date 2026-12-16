@@ -1,6 +1,7 @@
 """Discover and propose optional Home Repo Aspire AppHosts without running source code."""
 
 import json
+from itertools import chain
 import re
 import tempfile
 import uuid
@@ -138,20 +139,27 @@ SCAFFOLD = {
 
 
 def discover(checkouts):
-    from polyglot import discover as polyglot_services, lookups, needs_aspire
+    from polyglot import is_workload, lookups, manifest_kind, needs_aspire
 
     services = []
     existing = []
+    workloads = []
     for repository, checkout in sorted(checkouts.items()):
-        for path in sorted(checkout.paths):
-            filename = PurePosixPath(path).name.casefold()
+        projects, manifests = {}, {}
+        for path in checkout.paths:
+            filename = path.rpartition("/")[2].casefold()
+            script = filename.startswith("apphost.") and filename.endswith((".cs", ".ts", ".mts", ".go"))
+            if script or filename.endswith(PROJECT_EXTENSIONS):
+                projects[path] = script
+            if kind := manifest_kind(filename):
+                manifests[path] = kind
+        checkout.prefetch(chain(projects, manifests))
+        for path, script in sorted(projects.items()):
             candidate = {"repository": repository, "path": path}
-            if filename.startswith("apphost.") and filename.endswith((".cs", ".ts", ".mts", ".go")):
+            if script:
                 source = checkout.blob_text(path) or ""
                 if re.search(r"DistributedApplication\.CreateBuilder|createBuilder|aspire\.CreateBuilder", source):
                     existing.append(candidate)
-                continue
-            if not filename.endswith(PROJECT_EXTENSIONS):
                 continue
             source = checkout.blob_text(path)
             if not source or "<!DOCTYPE" in source or "<!ENTITY" in source:
@@ -170,7 +178,10 @@ def discover(checkouts):
                 existing.append(candidate)
             elif "Microsoft.NET.Sdk.Web" in sdks or "Microsoft.NET.Sdk.Worker" in sdks:
                 services.append(candidate)
-    services.extend(polyglot_services(checkouts))
+        for path, kind in sorted(manifests.items()):
+            if is_workload(path, kind, checkout):
+                workloads.append(dict(repository=repository, path=path, kind=kind))
+    services.extend(workloads)
     return {"services": services, "existing": existing, "lookups": lookups(services, checkouts),
             "applicable": any(needs_aspire(item, checkouts) for item in existing + services)}
 

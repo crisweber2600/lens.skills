@@ -53,15 +53,15 @@ class LocalGit:
         if Path(top).resolve() != root.resolve():
             raise ValueError("Git did not resolve to the registered checkout.")
 
-    def command(self, *args):
+    def command(self, *args, input=None):
         return subprocess.run(
             [self.git, "--no-optional-locks", "--no-pager", "-c", "core.fsmonitor=false", *args],
             cwd=self.root, env=self.env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-            timeout=15, check=False,
+            input=input, timeout=15, check=False,
         )
 
-    def run(self, *args):
-        result = self.command(*args)
+    def run(self, *args, input=None):
+        result = self.command(*args, input=input)
         if result.returncode:
             raise ValueError("A read-only Git discovery command failed.")
         return result.stdout

@@ -6,10 +6,11 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / ".agents/skills/lens-flow/scripts"))
 
-from apphosts import LEGACY_PROGRAM, MANIFEST, environment_for, managed, run_apphosts
+from apphosts import LEGACY_PROGRAM, MANIFEST, discover, environment_for, managed, run_apphosts
 from registration import store
 from wiki_git import Checkout
 
@@ -63,6 +64,47 @@ class AppHostTests(unittest.TestCase):
     def run_apphost(self, action, settings=None, revision=None):
         checkouts = {repo: Checkout(path) for repo, path in self.checkout_paths.items()}
         return run_apphosts(self.manager, "apphost-" + action, checkouts, settings, revision)
+
+    def test_discovery_reads_only_distinct_candidate_blobs_from_the_captured_trunk(self):
+        repo = self.checkout_paths["web"]
+        for path, data in {
+            "A.csproj": WEB.encode(),  # Same object as Web.csproj
+            "B.csproj": b"\xffinvalid",
+            "C.csproj": b"\xef\xbb\xbf" + WEB.encode(),
+            "D.csproj": WEB.encode().ljust(512 * 1024 + 1),
+            "notes.txt": b"unrelated",
+            "main.py": b"from fastapi import FastAPI\n# \0\n",
+            "package.json": b'{"scripts":{"start":"vite"}}',
+        }.items():
+            (repo / path).write_bytes(data)
+        self.commit(repo)
+        checkout = Checkout(repo)
+        (repo / "main.py").write_text("uncommitted", encoding="utf-8")
+        with patch.object(checkout, "command", wraps=checkout.command) as commands:
+            result = discover({"web": checkout})
+        self.assertEqual([row["path"] for row in result["services"]],
+                         ["A.csproj", "C.csproj", "Web.csproj", "main.py", "package.json"])
+        self.assertTrue(result["applicable"])
+        self.assertEqual(len(commands.call_args_list), 1)
+        self.assertEqual(commands.call_args.args, ("cat-file", "--batch"))
+        self.assertEqual(len(commands.call_args.kwargs["input"].splitlines()), 5)
+
+    def test_broken_batch_falls_back_to_individual_objects(self):
+        checkout = Checkout(self.checkout_paths["api"])
+        command = checkout.command
+
+        def incomplete(*args, **kwargs):
+            result = command(*args, **kwargs)
+            if args == ("cat-file", "--batch"):
+                result.stdout = result.stdout[:-1]
+            return result
+
+        with patch.object(checkout, "command", side_effect=incomplete) as commands:
+            result = discover({"api": checkout})
+        self.assertEqual([row["path"] for row in result["services"]], ["Api.csproj"])
+        self.assertEqual([row["path"] for row in result["existing"]], ["Legacy.csproj"])
+        self.assertIn(("cat-file", "--batch"), [call.args for call in commands.call_args_list])
+        self.assertTrue(any(call.args[:2] == ("cat-file", "blob") for call in commands.call_args_list))
 
     def test_discover_committed_projects_and_preserve_apphost(self):
         checkout = self.checkout_paths["api"]

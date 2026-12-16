@@ -1,6 +1,8 @@
 """Read-only Git discovery for the Home Repo wiki."""
 
 import collections
+from io import BytesIO
+from itertools import islice
 import re
 import subprocess
 from pathlib import Path, PurePosixPath
@@ -9,6 +11,8 @@ from inventory import DEFAULT_TRUNK, LocalGit, _folder, inspect_checkout, inspec
 
 
 REVISION = re.compile(r"(?:[a-f0-9]{40}|[a-f0-9]{64})\Z")
+MAX_BLOB = 512 * 1024
+BATCH_SIZE = 16  # At most 8 MiB of eligible blob bodies per cat-file process.
 MIGRATION_NAMES = {"agents.md", "contributing.md", "claude.md", "copilot-instructions.md"}
 ARCHITECTURE_NAMES = {
     "cargo.toml", "compose.yaml", "compose.yml", "dockerfile", "go.mod",
@@ -95,9 +99,23 @@ class Checkout(LocalGit):
                 path = raw_path.decode("utf-8", errors="replace")
                 if path.encode("utf-8") == raw_path and public_path(path):
                     paths[path] = mode
-                    if revision == self.revision and int(size) <= 512 * 1024:
+                    if revision == self.revision and int(size) <= MAX_BLOB:
                         self._blobs[path] = oid.decode("ascii")
         return paths
+
+    def prefetch(self, paths):
+        """Read candidate blobs in bounded batches. Any failed batch stays available to blob_text."""
+        ids = dict.fromkeys(self._blobs[path] for path in paths if path in self._blobs)
+        pending = (oid for oid in ids if oid not in self._texts)
+        while batch := list(islice(pending, BATCH_SIZE)):
+            if len(batch) == 1:
+                return  # A single lazy read costs the same.
+            request = "".join(oid + "\n" for oid in batch).encode("ascii")
+            try:
+                raw = self.run("cat-file", "--batch", input=request)
+                self._texts.update(_batch_texts(raw, batch))
+            except (OSError, ValueError, subprocess.TimeoutExpired):
+                continue
 
     def blob_text(self, path):
         """Read small, tracked regular files at the captured working trunk, never the worktree."""
@@ -122,6 +140,27 @@ class Checkout(LocalGit):
             except ValueError:
                 self._trees[revision] = {}
         return all(path in self._trees[revision] for path in paths)
+
+
+def _batch_texts(raw, expected):
+    """Check all framing before publishing anything to the checkout's text cache."""
+    stream = BytesIO(raw)
+    texts = {}
+    for oid in expected:
+        name, kind, size = stream.readline().split()
+        size = int(size)
+        if name != oid.encode("ascii") or kind != b"blob" or not 0 <= size <= MAX_BLOB:
+            raise ValueError("Unexpected Git object.")
+        payload = stream.read(size)
+        if len(payload) != size or stream.read(1) != b"\n":
+            raise ValueError("Incomplete Git object.")
+        try:
+            texts[oid] = payload.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            texts[oid] = None
+    if stream.read(1):
+        raise ValueError("Unexpected trailing Git output.")
+    return texts
 
 
 def source_groups(paths):
