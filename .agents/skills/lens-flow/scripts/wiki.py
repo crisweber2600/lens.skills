@@ -46,9 +46,14 @@ def _read(path):
         return None
     if not safe.is_file():
         raise ValueError("Expected a local wiki file.")
+    limit = 16 * 1024 * 1024
     with safe.open("rb") as stream:
-        raw = stream.read(16 * 1024 * 1024 + 1)
-    if len(raw) > 16 * 1024 * 1024:
+        # Avoid allocating the full limit for every small binding and wiki page.
+        size = min(os.fstat(stream.fileno()).st_size, limit)
+        raw = stream.read(size + 1)
+        if len(raw) > size:  # The file grew. Keep the same one-byte overrun check.
+            raw += stream.read(limit - size)
+    if len(raw) > limit:
         raise ValueError("Wiki file exceeds the supported size.")
     return raw
 
@@ -213,8 +218,8 @@ def _source_paths(lines, heading, paths):
             lines.append(f"- {len(paths) - 40} additional paths are in the Git tree.")
 
 
-def _repository_page(repo, checkout, review, discovery):
-    directories, extensions, entrypoints, architecture, migrations = source_groups(checkout.paths)
+def _repository_page(repo, checkout, review, discovery, groups):
+    directories, extensions, entrypoints, architecture, migrations = groups
     lines = [
         f"# {_plain(repo['name'])}", "",
         f"Local {_plain(checkout.trunk)} at {_code(checkout.revision)} contains {len(checkout.paths)} discoverable tracked files.", "",
@@ -432,6 +437,7 @@ def refresh(home: Path, *, product: str | None = None, documents=None) -> dict:
                 require(relative in changed, f"Could not save {relative}. Inspect the existing files.")
     reviews, pending = documentation.collect(home, repositories, checkouts, selected, _read, _json, warn)
     discovery = apphosts.discover(checkouts)
+    groups = {key: source_groups(checkout.paths) for key, checkout in checkouts.items()}
     product_pages = {}
     for key in selected:
         label = products[key]
@@ -450,10 +456,13 @@ def refresh(home: Path, *, product: str | None = None, documents=None) -> dict:
             for rows in features.values():
                 rows["invalid_deployment"] = True
 
+        seen = set()
+
         def finding(kind, message):
-            record = {"product": key, "kind": kind, "message": " ".join(message.split())}
-            if record not in findings:
-                findings.append(record)
+            message = " ".join(message.split())
+            if (kind, message) not in seen:
+                seen.add((kind, message))
+                findings.append({"product": key, "kind": kind, "message": message})
 
         if not members:
             lines.extend(("", "No repositories are registered for this product."))
@@ -468,7 +477,7 @@ def refresh(home: Path, *, product: str | None = None, documents=None) -> dict:
                 finding("discrepancy", f"Check the configured working trunk and binding for {repo['name']}.")
             else:
                 documentation.render(lines, reviews.get((identifier, key)), True, _plain, _code)
-                *_, migrations = source_groups(checkout.paths)
+                *_, migrations = groups[identifier]
                 for path in migrations:
                     finding("migration", f"Review {repo['name']} path {path} at {checkout.revision} for sharing. Leave it in place until a migration is approved.")
             for (repository, feature), rows in sorted(features.items()):
@@ -489,7 +498,8 @@ def refresh(home: Path, *, product: str | None = None, documents=None) -> dict:
         if "wiki/approved-intent.json" not in changed:
             return {"changed": changed, "findings": findings, "warnings": warnings}
     for identifier, checkout in sorted(checkouts.items()):
-        page = _repository_page(repositories[identifier], checkout, reviews.get((identifier, None)), discovery)
+        page = _repository_page(repositories[identifier], checkout, reviews.get((identifier, None)),
+                                discovery, groups[identifier])
         _write(home, f"wiki/repositories/{identifier}.md", page, changed, warn)
     for identifier, page in sorted(product_pages.items()):
         _write(home, f"wiki/products/{identifier}.md", page, changed, warn)

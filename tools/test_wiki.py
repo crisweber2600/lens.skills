@@ -88,6 +88,47 @@ class WikiTest(unittest.TestCase):
         self.assertIn("No products are registered", (self.home / "wiki/README.md").read_text(encoding="utf-8"))
         self.assertEqual([], self.refresh()["changed"])
 
+    def test_shared_checkout_work_is_bounded_per_pass_and_findings_stay_scoped(self):
+        self.commit("shared", {"AGENTS.md": "shared", "docs/CONTRIBUTING.md": "notes"})
+        self.register(["Alpha", "Beta", "Gamma"], defer=True)
+        self.enterContext(patch.object(sys, "path", [str(SCRIPTS), *sys.path]))
+        import refresh
+        import wiki
+        with patch.object(wiki, "source_groups", wraps=wiki.source_groups) as classify, \
+             patch.object(refresh, "read_map", wraps=refresh.read_map) as maps:
+            result = refresh.once(self.home)
+        self.assertEqual([], result["changed"])
+        self.assertEqual(6, len(result["findings"]))
+        self.assertEqual({key: 2 for key in self.products.values()},
+                         {key: len(items) for key, items in result["pending"].items()})
+        self.assertEqual(1, classify.call_count)
+        self.assertLessEqual(maps.call_count, 1)
+
+        latest = self.commit("new migration", {"src/CLAUDE.md": "review"})
+        scoped = self.refresh("--product", "Alpha")
+        self.assertEqual(3, len(scoped["findings"]))
+        self.assertTrue(all(latest in row["message"] for row in scoped["findings"]))
+        pending = json.loads((self.home / ".lens/.refresh/pending.json").read_bytes())
+        self.assertEqual(scoped["findings"], pending[self.products["Alpha"]])
+        for product in ("Beta", "Gamma"):
+            key = self.products[product]
+            self.assertEqual(result["pending"][key], pending[key])
+
+    def test_wiki_file_size_limit_includes_bytes_added_after_sizing(self):
+        self.enterContext(patch.object(sys, "path", [str(SCRIPTS), *sys.path]))
+        import wiki
+        path = self.home / "input"
+        limit = 16 * 1024 * 1024
+        with path.open("wb") as stream:
+            stream.truncate(limit)
+        self.assertEqual(limit, len(wiki._read(path)))
+        with patch.object(os, "fstat", return_value=SimpleNamespace(st_size=100)):
+            self.assertEqual(limit, len(wiki._read(path)))
+            with path.open("ab") as stream:
+                stream.write(b"x")
+            with self.assertRaisesRegex(ValueError, "exceeds"):
+                wiki._read(path)
+
     def test_working_trunk_drives_setup_source_reviews_and_refresh(self):
         main = self.commit("main", {"base.txt": "starting point"})
         self.git(self.repo, "switch", "-qc", "development/stable")

@@ -58,12 +58,14 @@ def once(home, product=None, *, documents=None):
         new = dict(old) if selected else {}
         if selected:
             new.pop(selected, None)
-        for finding in result["findings"]:
-            key = product_id(home, finding["product"])
-            require(key is not None and (not selected or key == selected), "Invalid wiki finding scope.")
-            bucket = new.setdefault(key, [])
-            if finding not in bucket:
-                bucket.append(finding)
+        if result["findings"]:
+            # Recheck the current map once before publishing the wiki's distinct, ordered findings.
+            _, mapping = read_map(home / "lens-repositories.json")
+            for finding in result["findings"]:
+                key = finding["product"]
+                require(key in mapping["products"] and (not selected or key == selected),
+                        "Invalid wiki finding scope.")
+                new.setdefault(key, []).append(finding)
         if new != old:
             store(pending, new)
         result["pending"] = new

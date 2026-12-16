@@ -72,7 +72,8 @@ class Checkout(LocalGit):
             ref, _, sha = row.partition("\t")
             if REVISION.fullmatch(sha) and not ref.endswith("/HEAD"):
                 self.branches.append((ref, sha))
-        self._ancestors = {}
+        # trunk_revision already checked the exact ref and commit type for this snapshot.
+        self._ancestors = {self.revision: True}
 
     def contains(self, revision):
         if revision not in self._ancestors:
