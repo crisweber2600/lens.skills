@@ -22,6 +22,8 @@ The script prints the path to `dist\lens-flow.zip`. Use this archive for install
 
 The same ordered files and bytes produce a repeatable ZIP with the same Python and compression tools. Checkout timestamps don't affect it. A failed build leaves the previous ZIP in place, so check for a successful exit before installing an update.
 
+When replacing a ZIP, the builder checks the owner, group and permissions. It also checks the access control list on Linux (POSIX ACL) and Windows (NTFS discretionary ACL). Other Unix systems get owner, group and mode checks only. If a custom policy prevents a match, build in a fresh checkout and keep the old ZIP until you can verify access to the new one.
+
 ### 2. Extract into the Home Repo
 
 From the Lens source folder, set `$homeRepo` to the root of the repository where you want to use Lens. For a new Home Repo, run `git init "D:\Projects\MyHome"` first, using your chosen path.

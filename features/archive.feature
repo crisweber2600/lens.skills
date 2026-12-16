@@ -25,6 +25,20 @@ Feature: The Lens archive installs independently of the host project
     And the retry publishes a different archive and clears staging
     And the extracted setup installation passes its runtime bundle check
 
+  Scenario: Rebuilding a directly written ZIP retains its access settings
+    Given a Lens archive written directly into dist with local access settings
+    When I change one packaged file
+    And I build the Lens archive
+    Then the archive contains exactly the Lens Flow inventory and both companion skills
+    And the rebuilt archive has changed and retains the previous access settings
+    And the extracted setup installation passes its runtime bundle check
+
+  Scenario: The previous ZIP survives a permissions error
+    Given a successful Lens archive build
+    When I change one packaged file
+    And the rebuild cannot preserve the archive permissions
+    Then the builder explains how to retry and keeps the previous archive intact
+
   Scenario: A missing inventory entry prevents distribution
     When I remove only the grilling entry from the bundled file list
     And I build the Lens archive
