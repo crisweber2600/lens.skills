@@ -49,6 +49,42 @@ class SessionWriter(unittest.TestCase):
         self.assertEqual(log.read_bytes(), b"missing header")
 
 
+class Snapshot(unittest.TestCase):
+    def test_failed_copy_can_retry_without_publishing_partial_bytes(self):
+        self.enterContext(patch.object(sys, "path", [str(FLOW.parent), *sys.path]))
+        import journey
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        source = folder / "prototype.md"
+        source.write_bytes(b"approved prototype")
+        revision = journey.snapshot(folder, required=False, save=False)
+        saved = folder / "snapshots" / revision / source.name
+        original = Path.open
+
+        class Interrupted(io.BytesIO):
+            def read(self, size=-1):
+                if self.tell():
+                    raise OSError("interrupted copy")
+                return super().read(3)
+
+        for stream, error in ((Interrupted(b"approved prototype"), OSError),
+                              (io.BytesIO(b"concurrent change"), ValueError)):
+            reads = 0
+
+            def changed(path, *args, **kwargs):
+                nonlocal reads
+                if path == source:
+                    reads += 1
+                    if reads == 2:
+                        return stream
+                return original(path, *args, **kwargs)
+
+            with patch.object(Path, "open", changed), self.assertRaises(error):
+                journey.snapshot(folder, required=False)
+            self.assertFalse(saved.exists())
+        self.assertEqual(revision, journey.snapshot(folder, required=False))
+        self.assertEqual(saved.read_bytes(), source.read_bytes())
+
+
 class Journey(unittest.TestCase):
     def setUp(self):
         work = tempfile.TemporaryDirectory(prefix="lens review ")
@@ -205,7 +241,6 @@ class Journey(unittest.TestCase):
         self.assertEqual((folder / "checkpoint.json").read_bytes(), pointer)
         self.assertEqual(archived.read_bytes(), sample[:-1])
         self.assertIn("Saved prototype changed.", self.command("restore", *scope, fails=True))
-
 
     def test_continuity(self):
         folder = self.prepare()
