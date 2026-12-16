@@ -125,7 +125,11 @@ Setup proposes a working branch for each repository. Confirm where changes are i
 
 #### Devin CLI and Cloud
 
-For example, ask `/setup-lens Start empty and keep tracking local. Defer Aspire.` in Devin CLI. Approve the repository selection and workflow separately. Lens puts its instructions in the Home Repo's `AGENTS.md` and leaves existing hooks, overrides and client settings alone. Keep the whole Lens block within the [first 16,384 bytes](https://docs.devin.ai/onboard-devin/agents-md). In CLI, inspect the [project rules](https://docs.devin.ai/cli/extensibility/rules) with `devin rules show AGENTS`.
+For example, ask `/setup-lens Start empty and keep tracking local. Defer Aspire.` in Devin CLI. Approve the repository selection and workflow separately. Lens puts its instructions in the Home Repo's `AGENTS.md` and leaves existing hooks, overrides and client settings alone. Keep the whole Lens block within the [first 16,384 bytes](https://docs.devin.ai/onboard-devin/agents-md).
+
+From the Home Repo root, inspect the [project rules](https://docs.devin.ai/cli/extensibility/rules) with `devin rules show AGENTS`. If several rules have that name, run `devin rules list` and pass the Home rule's path exactly as printed. For example, use `devin rules show "Study Home/AGENTS.md"` if that is the listed path.
+
+In either case, check that `Location` points to the Home Repo's root `AGENTS.md`, `Activation` is `always-on`, and the displayed text includes the Lens block. A rule scoped to a subdirectory applies only there.
 
 If you run the helper yourself, put `--harness devin` before every `setup_lens.py` action, including workflow commands, retries and verification. Keep the original mode for an interrupted save. Switching a pending proposal requires a new review and approval. To defer service tooling, put `--skip-aspire` before both registration `approve` and any `resume`, even if adding nothing to an existing Home Repo.
 
