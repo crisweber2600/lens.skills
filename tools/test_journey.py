@@ -1,12 +1,13 @@
 """Run the human approval protocol through the same CLI in fresh processes."""
 import io
+import os
 import json
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import chdir, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
@@ -307,6 +308,52 @@ class Journey(unittest.TestCase):
         self.command("checkpoint", *scope, "--step", "mark", "--version", "third", "--next", "Retry",
                      "--watch", ".lens/marker/journeys/foreign/prototype.md", fails=True)
         print("Restored original mock line 27, detected both revisions and rejected foreign scope.")
+
+    def test_status_rereads_before_reusing_checkpoint_plan(self):
+        self.enterContext(patch.object(sys, "path", [str(FLOW.parent), *sys.path]))
+        import flow
+
+        path = self.topic / "plan.yaml"
+        before = path.read_bytes()
+        after = before.replace(b"Line number", b"Page number")
+        stat = path.stat()
+        (self.root / "source.txt").write_bytes(b"watched")
+        self.command("checkpoint", "--step", "Read the draft", "--version", "first",
+                     "--next", "Compare the answer", "--watch", "source.txt")
+        pointer = (self.topic / "checkpoint.json").read_bytes()
+        original = flow.sources
+
+        def check_sources(folder, names):
+            if edit:
+                path.write_bytes(after)
+                os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+            return original(folder, names)
+
+        for edit, answer in ((False, "Line number"), (True, "Page number")):
+            output = io.StringIO()
+            with self.subTest(edit=edit), chdir(self.root), redirect_stdout(output), \
+                    patch.object(sys, "argv", [str(FLOW), "status", "marker"]), \
+                    patch.object(flow, "sources", check_sources), \
+                    patch.object(yaml, "safe_load", wraps=yaml.safe_load) as parse:
+                flow.main()
+                loads = [a.args[0] for a in parse.call_args_list if "Return to a selected line" in a.args[0]]
+                self.assertEqual(loads, [before.decode(), after.decode()] if edit else [before.decode()])
+                self.assertIn("Resume Read the draft · first · Next Compare the answer", output.getvalue())
+                self.assertIn(f"answer: {answer}", output.getvalue())
+                self.assertEqual(path.read_bytes(), after if edit else before)
+                self.assertEqual(path.stat().st_size, stat.st_size)
+                self.assertEqual(path.stat().st_mtime_ns, stat.st_mtime_ns)
+                self.assertEqual((self.topic / "checkpoint.json").read_bytes(), pointer)
+                changed = ["decisions or scope"] if edit else []
+                self.assertEqual(json.loads(self.command("restore"))["changed"], changed)
+
+    def test_checkpoint_status_without_plan(self):
+        (self.topic / "plan.yaml").unlink()
+        self.command("checkpoint", "--step", "Read the ideas", "--version", "first", "--next", "Choose one")
+        output = self.command("status")
+        self.assertIn("Resume Read the ideas · first · Next Choose one", output)
+        self.assertIn("Brainstorm", output)
+        self.assertEqual(json.loads(self.command("restore"))["changed"], [])
 
     def test_draft_and_edited_prerequisite(self):
         folder = self.prepare()

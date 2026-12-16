@@ -13,6 +13,7 @@ import subprocess
 import sys
 import uuid
 from datetime import datetime, timezone
+from functools import lru_cache
 from graphlib import TopologicalSorter
 from pathlib import Path
 
@@ -335,13 +336,18 @@ def run(args):
         return continuity.checkpoint(folder, args, sources)
     if args.action == "restore":
         return continuity.restore(folder, sources, args.revision)
+    decode_plan = yaml.safe_load
     if args.action == "status":
-        continuity.restore(folder, sources, summary=True)
+        # Both reads are of this topic's plan. Reread after the watched files, and
+        # reuse the parse only for identical text within this status invocation.
+        decode_plan = lru_cache(maxsize=1)(yaml.safe_load)
+        continuity.restore(folder, sources, summary=True, decode_plan=decode_plan)
+        plan_path = local(plan_path)
     if not plan_path.exists() and args.action == "status":
         print("Brainstorm", (folder / "ideas.md").read_text("utf-8"), sep="\n")
         return
     raw = plan_path.read_text("utf-8")
-    plan = yaml.safe_load(raw)
+    plan = decode_plan(raw)
     todo = next_step(plan)
     if args.action in ("tracker", "complete"):
         require(all("depends_on" not in item or item["depends_on"] == continuity.basis(plan["decisions"], name)
