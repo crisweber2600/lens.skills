@@ -5,6 +5,7 @@ import io
 import json
 import os
 from contextlib import chdir, redirect_stdout
+from functools import partial
 from pathlib import Path
 import subprocess
 import sys
@@ -21,8 +22,7 @@ class WatchedSources(unittest.TestCase):
     def setUp(self):
         self.enterContext(patch.object(sys, "path", [str(SCRIPTS), *sys.path]))
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="lens-watches-"))).resolve()
-        self.enterContext(patch.dict(os.environ, GIT_CONFIG_GLOBAL=str(self.root / "gitconfig"),
-                                     GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_COUNT="0"))
+        self.env = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_COUNT="0")
         self.home = self.root / "home"
         self.topic = self.home / ".lens/watch"
         self.topic.mkdir(parents=True)
@@ -32,7 +32,7 @@ class WatchedSources(unittest.TestCase):
 
     def git(self, *args):
         result = subprocess.run(["git", "-c", "user.name=Trial", "-c", "user.email=trial@example.invalid", *args],
-                                cwd=self.home, capture_output=True, encoding="utf-8")
+                                cwd=self.home, env=self.env, capture_output=True, encoding="utf-8")
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def cli(self, action, *args, process=False):
@@ -40,7 +40,7 @@ class WatchedSources(unittest.TestCase):
 
         argv = [str(SCRIPTS / "flow.py"), action, "watch", *args]
         if process:
-            return subprocess.run([sys.executable, "-B", *argv], cwd=self.home,
+            return subprocess.run([sys.executable, "-B", *argv], cwd=self.home, env=self.env,
                                   capture_output=True, encoding="utf-8")
         output = io.StringIO()
         with chdir(self.home), patch.object(sys, "argv", argv), redirect_stdout(output):
@@ -173,6 +173,8 @@ class WatchedSources(unittest.TestCase):
         from continuity import key
         from registration import store
 
+        # Give the in-process worktree probes the same isolated Git settings.
+        self.enterContext(patch.object(subprocess, "check_output", partial(subprocess.check_output, env=self.env)))
         self.git("init", "-q")
         for name in ("a", "b", "local-a", "local-b"):
             (self.home / name).write_bytes(name.encode())
