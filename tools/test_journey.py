@@ -185,7 +185,13 @@ class Journey(unittest.TestCase):
         self.approve("journey")
         self.command("handoff", *scope, fails=True)
         self.approve("architecture")
-        self.command("present", "save", "development", fails=True)
+        self.command("tickets", *scope)
+        for message in (self.command("status", *scope),
+                        self.command("present", "save", "development", fails=True)):
+            self.assertIn("independent review", message)
+            self.assertNotIn("decision-review.json", message)
+        self.assertFalse((folder / "decision-review.json").exists())
+        self.assertFalse((folder / "approvals/development.json").exists())
         self.review()
         self.command("handoff", *scope, fails=True)
         self.approve("development")

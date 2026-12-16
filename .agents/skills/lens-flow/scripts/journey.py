@@ -169,8 +169,12 @@ def stage_inputs(folder, plan, stage, previous, validate):
         payload["architecture"] = content(folder, "architecture.md")
     elif stage == "development":
         # The independent decision review must be current before the user authorizes development.
-        review = json.loads(local(folder / "decision-review.json").read_bytes())
-        require(review["inputs"] == review_key(folder, plan, previous) and review.get("accepted") is True,
+        try:
+            review = json.loads(local(folder / "decision-review.json").read_bytes())
+        except FileNotFoundError:
+            review = None
+        require(isinstance(review, dict) and review.get("accepted") is True
+                and review.get("inputs") == review_key(folder, plan, previous),
                 "Obtain an accepted independent review of the current design first.")
         payload["review"] = review
     return key(payload)
